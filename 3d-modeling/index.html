@@ -916,6 +916,11 @@ function meshFromGeom(g, extra = {}) {
   if (!g.attributes.normal) g.computeVertexNormals();
   return { type: 'mesh', pos: Array.from(g.attributes.position.array), nrm: Array.from(g.attributes.normal.array), isos: (extra.isos || []).map(l => l.map(p => Array.isArray(p) ? p : V2A(p))), closed: !!extra.closed, snaps: extra.snaps || {}, sub: extra.sub || null, mesh: !!extra.mesh };
 }
+function meshOpenEdges(pos, tol = 1e-5) {   // edges used by only one triangle (after welding coincident vertices)
+  const q = 1 / tol, key = i => `${Math.round(pos[i] * q)},${Math.round(pos[i + 1] * q)},${Math.round(pos[i + 2] * q)}`, cnt = new Map();
+  for (let i = 0; i < pos.length; i += 9) { const k = [key(i), key(i + 3), key(i + 6)]; for (let e = 0; e < 3; e++) { const a = k[e], b = k[(e + 1) % 3]; if (a === b) continue; const kk = a < b ? a + '|' + b : b + '|' + a; cnt.set(kk, (cnt.get(kk) || 0) + 1); } }
+  let n = 0; for (const c of cnt.values()) if (c === 1) n++; return n;
+}
 function meshFromTris(tris, extra = {}) {
   const arr = new Float32Array(tris.length * 9); let k = 0;
   for (const t of tris) for (const p of t) { arr[k++] = p.x; arr[k++] = p.y; arr[k++] = p.z; }
@@ -1251,7 +1256,7 @@ const selObjs = () => [...S.sel].map(getObj).filter(Boolean);
    RENDERER / SCENES
    ========================================================= */
 const wrap = $('vpwrap'), canvas = $('cv');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.autoClear = false;
 const scene = new THREE.Scene(), ovScene = new THREE.Scene(), axScene = new THREE.Scene();
@@ -1431,7 +1436,7 @@ function refreshMats() { for (const g of VIS.values()) { const ud = g.userData; 
 /* ---------- control points ---------- */
 let cvList = [];
 function rebuildCV() {
-  cvG.clear(); cvList = [];
+  for (const c of cvG.children.slice()) { cvG.remove(c); c.traverse(x => { x.geometry && x.geometry.dispose(); x.material && x.material.dispose(); }); } cvList = [];
   for (const id of S.cvOn) {
     const o = getObj(id); if (!o || !isVisible(o)) continue;
     let P, polys = [];
@@ -2016,9 +2021,11 @@ function setPrompt() {
   }
   promptEl.append(document.createTextNode(':'));
 }
-function request(r) { return new Promise((res, rej) => { S.req = { ...r, res, rej }; setPrompt(); hoverUpdate(); updateGumball(); }); }
-function finishReq(val) { const r = S.req; if (!r) return; S.req = null; previewG.clear(); clearXP(); hideSnap(); setPrompt(); r.res(val); }
-function cancelReq() { const r = S.req; if (!r) return; S.req = null; previewG.clear(); clearXP(); hideSnap(); setPrompt(); r.rej(CANCEL); }
+const TYPEAHEAD = [];   // text entered while a command was busy between prompts (fast typing, pasted macros)
+function feedTypeahead() { if (TYPEAHEAD.length) setTimeout(() => { if (TYPEAHEAD.length && (S.req || !S.cmd)) handleText(TYPEAHEAD.shift()); }, 0); }
+function request(r) { return new Promise((res, rej) => { S.req = { ...r, res, rej }; setPrompt(); hoverUpdate(); updateGumball(); feedTypeahead(); }); }
+function finishReq(val) { const r = S.req; if (!r) return; S.req = null; clearPreview(); clearXP(r); hideSnap(); setPrompt(); r.res(val); }
+function cancelReq() { const r = S.req; if (!r) return; S.req = null; clearPreview(); clearXP(r); hideSnap(); setPrompt(); r.rej(CANCEL); }
 
 async function getPoint(prompt, o = {}) { const r = await request({ type: 'point', prompt, ...o }); return r; }
 async function getNumber(prompt, def, o = {}) { const r = await request({ type: 'number', prompt, def, ...o }); return r; }
@@ -2044,10 +2051,14 @@ function hangulToKeys(t) { // text typed with a Korean (2-set) keyboard layout �
 function parseNum(s) { s = s.trim(); if (!/^[-+*/().\d\se]+$/i.test(s)) return NaN; try { const v = Function('"use strict";return (' + s + ')')(); return typeof v === 'number' && isFinite(v) ? v : NaN; } catch { return NaN; } }
 function handleText(text) {
   const r = S.req; text = hangulToKeys(text.trim());
+  if (!r && S.cmd) { TYPEAHEAD.push(text); return; }
   if (!r) { if (!text) { if (S.lastCmd) runCommand(S.lastCmd); return; } const n = resolveCmd(text); if (n) runCommand(n); else log(`Unknown command: ${text}`); return; }
   // transparent commands while a command is running
   const tn = text && resolveCmd(text.replace(/^'/, '')); if (tn && CMD[tn].t && !r.options?.some(op => op.toLowerCase().startsWith(text.toLowerCase()))) { CMD[tn].fn(); return; }
-  if (r.options && text) { const op = r.options.find(op => op.split('=')[0].toLowerCase().startsWith(text.toLowerCase())); if (op) { finishReq({ option: op.split('=')[0] }); return; } }
+  if (r.options && text && !/^[-+.\d,<@\s]+$/.test(text)) {   // numbers / coordinates are never option names (e.g. radius "2" vs option "2Point")
+    const [key, val] = text.split('='), op = r.options.find(op => op.split('=')[0].toLowerCase().startsWith(key.toLowerCase()));
+    if (op) { const cur = op.split('=')[1]; if (val != null && cur != null && cur.toLowerCase() === val.trim().toLowerCase()) { log(`${op.split('=')[0]} is already ${cur}.`); return; } finishReq({ option: op.split('=')[0], value: val }); return; }
+  }
   if (r.type === 'select' || r.type === 'edges' || r.type === 'faces') { if (!text) { finishReq('enter'); return; } const cn = resolveCmd(text); if (cn) runCommand(cn); else log(`Unknown command: ${text}`); return; }
   if (r.type === 'pickpt') { if (!text && r.allowEnter) finishReq('enter'); return; }
   if (r.type === 'number') { if (!text) { if (r.def != null) finishReq(r.def); return; } const n = parseNum(text); if (!isNaN(n)) { finishReq(n); return; } const cn = resolveCmd(text); if (cn) { runCommand(cn); return; } log('Number expected.'); return; }
@@ -2101,16 +2112,19 @@ async function runCommand(name, arg) {
   try { await c.fn(arg); }
   catch (e) { if (e === CANCEL) log('Command canceled.'); else if (e.user) log('ⓘ ' + e.message); else { console.error(e); log('Error: ' + (e.message || e)); } }
   finally {
-    S.cmd = null; S.req = null; S.hl.clear(); previewG.clear(); clearXP(); hideSnap(); setPrompt(); updateGumball(); updateUI(); redraw();
-    const p = S.pendingCmd; S.pendingCmd = null; if (p) runCommand(p[0], p[1]);
+    S.cmd = null; S.req = null; S.hl.clear(); clearPreview(); clearXP(); hideSnap(); setPrompt(); updateGumball(); updateUI(); redraw();
+    const p = S.pendingCmd; S.pendingCmd = null; if (p) runCommand(p[0], p[1]); else feedTypeahead();
   }
 }
 
 /* ---------- previews ---------- */
 let XP = null; // transform-preview of objects
-function clearXP() { if (XP) { previewG.remove(XP.g); XP = null; } }
+function clearXP(r) { if (XP) { previewG.remove(XP.g); XP = null; } if (r && r._xp) { disposeObj3(r._xp); r._xp = null; } }
+function disposeObj3(o) { o.traverse(c => { c.geometry && c.geometry.dispose(); c.material && (Array.isArray(c.material) ? c.material.forEach(m => m.dispose()) : c.material.dispose()); }); }
+/* previews are rebuilt on every mouse move: free their GPU buffers (shared/cached ones are flagged keep) */
+function clearPreview() { for (const c of previewG.children.slice()) { previewG.remove(c); if (!c.userData.keep) disposeObj3(c); } }
 function drawPreview(polys, extra) {
-  previewG.clear(); const col = T().fb;
+  clearPreview(); const col = T().fb;
   if (polys && polys.length) { const ls = new THREE.LineSegments(lineGeomFromPolys(polys.filter(l => l && l.length > 1)), new THREE.LineBasicMaterial({ color: col, depthTest: false })); ls.renderOrder = 5; previewG.add(ls); }
   if (extra) previewG.add(extra);
   redraw();
@@ -2137,7 +2151,7 @@ function hoverUpdate() {
     if (cp.snap) { const s = project(v, cp.p); showSnap(s.x, s.y, cp.snap); } else hideSnap();
     const polys = []; if (r.base && r.rubber !== false) polys.push([r.base, cp.p]);
     if (r.preview) { const pv = r.preview(cp.p); if (pv) polys.push(...pv); }
-    let extra = null; if (r.xobjs && r.xform) { const M = r.xform(cp.p); if (M) extra = xformPreview(r.xobjs, M); }
+    let extra = null; if (r.xobjs && r.xform) { const M = r.xform(cp.p); if (M) { if (!r._xp) { r._xp = xformPreview(r.xobjs, M); r._xp.userData.keep = true; } r._xp.matrix.copy(M); extra = r._xp; } }   // wires built once per prompt
     drawPreview(polys, extra);
     if (r.tip) showTip(h.x, h.y, r.tip(cp.p)); else if (r.base) showTip(h.x, h.y, fmt(cp.p.distanceTo(r.base), 3)); else hideTip();
     setCoords(v, cp.p);
@@ -2235,6 +2249,7 @@ function subPick(v, x, y) {
 }
 function rightClick() { if (S.req) handleText(''); else if (S.lastCmd) runCommand(S.lastCmd); }
 function escape() {
+  TYPEAHEAD.length = 0;
   if (GUM.drag) { const dr = GUM.drag; dr.moved = false; dr.M = null; for (const id of dr.ids) { const g = VIS.get(id); if (g) { g.matrixAutoUpdate = true; } } GUM.drag = null; ptr.down = false; ptr.mode = null; hideTip(); updateGumball(); return; }
   if (S.req) { cancelReq(); return; }
   if (S.cvOn.size) { S.cvOn.clear(); rebuildCV(); updateGumball(); }
@@ -2654,8 +2669,8 @@ fileIn.onchange = async () => {
       root.updateMatrixWorld(true); root.traverse(m => { if (m.isMesh) { const g = m.geometry.clone(); g.applyMatrix4(m.matrixWorld); geos.push(g); } });
       geos.forEach(g => g.rotateX(Math.PI / 2));
     }
-    const out = []; for (let g of geos) { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); if (!g.attributes.normal) g.computeVertexNormals(); const b = meshFromGeom(g, { sub: 'Mesh', mesh: true }); b.closed = false; out.push(b); }
-    commitAdd(out, `Imported ${out.length} mesh(es) from ${f.name}`); views.forEach(v => zoomBox(v, visBox()));
+    const out = []; for (let g of geos) { g = g.index ? g.toNonIndexed() : g; for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k); if (!g.attributes.normal) g.computeVertexNormals(); const b = meshFromGeom(g, { sub: 'Mesh', mesh: true }); b.closed = meshOpenEdges(b.pos, 1e-4 * Math.max(1, new THREE.Box3().setFromBufferAttribute(g.attributes.position).getSize(V()).length())) === 0; out.push(b); }
+    commitAdd(out, `Imported ${out.length} mesh(es) from ${f.name}${out.some(m => m.closed) ? ` (${out.filter(m => m.closed).length} closed — usable as solids for mesh booleans)` : ''}`); views.forEach(v => zoomBox(v, visBox()));
   } catch (e) { console.error(e); log('Import failed: ' + e.message); }
 };
 def('Demo', 'demo', '예제 모델(CMF 소재가 적용된 제품 형상)을 불러옵니다.', () => { if (S.req) cancelReq(); buildDemo(); }, { t: 1 });
@@ -3195,7 +3210,7 @@ def('BoundingBox', 'bbox', '선택 객체의 바운딩 박스를 만듭니다.',
 function exportTris(objs) { const out = []; for (const o of objs) { const t = objTris(o); if (t) out.push({ o, ...t }); } return out; }
 def('ExportOBJ', 'export', '서피스/솔리드/SubD/메시를 OBJ(렌더 메시)로 내보냅니다.', async () => {
   const objs = (S.sel.size ? selObjs() : S.objs).filter(isSurf); const T_ = exportTris(objs); if (!T_.length) return log('No surfaces to export.');
-  let s = '# K-Rhino OBJ export\n', vi = 1; for (const t of T_) { s += `o ${t.o.name || 'obj' + t.o.id}\n`; for (let i = 0; i < t.pos.length; i += 3) s += `v ${t.pos[i]} ${t.pos[i + 1]} ${t.pos[i + 2]}\n`; for (let i = 0; i < t.nrm.length; i += 3) s += `vn ${t.nrm[i]} ${t.nrm[i + 1]} ${t.nrm[i + 2]}\n`; for (let i = 0; i < t.pos.length / 3; i += 3) s += `f ${vi + i}//${vi + i} ${vi + i + 1}//${vi + i + 1} ${vi + i + 2}//${vi + i + 2}\n`; vi += t.pos.length / 3; }
+  let s = '# K-Rhino OBJ export (Y-up: model Z is written as OBJ Y, like Rhino/Blender/Meshy)\n', vi = 1; for (const t of T_) { s += `o ${t.o.name || 'obj' + t.o.id}\n`; for (let i = 0; i < t.pos.length; i += 3) s += `v ${t.pos[i]} ${t.pos[i + 2]} ${-t.pos[i + 1]}\n`; for (let i = 0; i < t.nrm.length; i += 3) s += `vn ${t.nrm[i]} ${t.nrm[i + 2]} ${-t.nrm[i + 1]}\n`; for (let i = 0; i < t.pos.length / 3; i += 3) s += `f ${vi + i}//${vi + i} ${vi + i + 1}//${vi + i + 1} ${vi + i + 2}//${vi + i + 2}\n`; vi += t.pos.length / 3; }
   download((S.docName || 'model') + '.obj', s, 'text/plain'); log(`Exported ${T_.length} object(s) to OBJ.`);
 }, { t: 1 });
 def('ExportSTL', 'export', '솔리드를 STL(바이너리)로 내보냅니다 — 3D 프린팅용.', async () => {
@@ -3793,7 +3808,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf };
+window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, renderer, serialize, deserialize, VIS };
 
 </script>
 </body>
