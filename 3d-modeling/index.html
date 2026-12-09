@@ -111,6 +111,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
   #statusbar{padding-bottom:0}
   .vtitle{font-size:14px;padding:3px 8px}
 }
+#st-saved{color:#2a8a3a;white-space:nowrap}#st-saved.busy{color:#999}body[data-theme=dark] #st-saved{color:#6fd07f}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -1864,7 +1865,7 @@ function checkpoint() { S.undo.push(snapshot()); if (S.undo.length > 100) S.undo
 function restore(st) { S.objs = st.objs.slice(); S.layers = st.layers; S.cur = Math.min(st.cur, S.layers.length - 1); refreshMats(); sync(); updateUI(); }
 function commitAdd(objs, msg) { checkpoint(); const ids = []; for (const o of [].concat(objs)) if (o) ids.push(addObj(o).id); S.lastCreated = ids; sync(); updateUI(); if (msg) log(msg); return ids; }
 let _as = 0;
-function autosave() { clearTimeout(_as); _as = setTimeout(() => { try { const s = serialize(); if (s.length < 4e6) localStorage.setItem('k-rhino-autosave', s); } catch (e) { } }, 800); }
+let _docDirty = false; function autosave() { _docDirty = true; if (typeof scheduleSave === 'function') scheduleSave(); }
 function serialize() { return JSON.stringify({ app: 'K-Rhino', version: 1, name: S.docName, layers: S.layers, cur: S.cur, objs: S.objs, nextId: S.nextId }); }
 function migrate(o) {
   if (o.type === 'brep' && o.pos) return { ...o, type: 'mesh' };
@@ -3336,7 +3337,7 @@ function buildStatus() {
   $('osnapbar').innerHTML = ['End', 'Near', 'Point', 'Mid', 'Cen', 'Int', 'Quad'].map(k => `<label><input type="checkbox" data-k="${k}">${k}</label>`).join('') + `<label class="dis"><input type="checkbox" data-k="Disable">Disable</label>`;
   $('osnapbar').querySelectorAll('input').forEach(el => el.onchange = () => { const k = el.dataset.k; if (k === 'Disable') S.osnapOff = el.checked; else { S.osnap[k] = el.checked; S.osnapOff = false; } updateUI(); });
   $('statusbar').innerHTML = `<span class="sb cp">CPlane</span><span class="sb" id="st-coords">x 0.000   y 0.000   z 0.000</span><span class="sb">Millimeters</span><span class="sb lay" id="st-layer"></span>` +
-    [['gridSnap', 'Grid Snap'], ['ortho', 'Ortho'], ['planar', 'Planar'], ['osnap', 'Osnap'], ['gumball', 'Gumball']].map(([k, l]) => `<span class="sb tog" data-tog="${k}">${l}</span>`).join('') + `<span class="sb grow"></span><span class="sb kern" id="st-kernel" title="OpenCascade NURBS/B-rep kernel (WebAssembly)">Kernel …</span><span class="sb">Tolerance 0.001</span>`;
+    [['gridSnap', 'Grid Snap'], ['ortho', 'Ortho'], ['planar', 'Planar'], ['osnap', 'Osnap'], ['gumball', 'Gumball']].map(([k, l]) => `<span class="sb tog" data-tog="${k}">${l}</span>`).join('') + `<span class="sb grow"></span><span class="sb kern" id="st-kernel" title="OpenCascade NURBS/B-rep kernel (WebAssembly)">Kernel …</span><span class="sb">Tolerance 0.001</span><span class="sb saved" id="st-saved" title="작업 상태(모델·레이어·뷰·표시 모드·스냅·렌더 설정)가 이 브라우저에 자동 저장됩니다">자동 저장 …</span>`;
   document.querySelectorAll('[data-tog]').forEach(el => el.onclick = () => { const k = el.dataset.tog; if (k === 'osnap') S.osnapOff = !S.osnapOff; else { S[k] = !S[k]; if (k === 'gumball') updateGumball(); } updateUI(); });
   $('st-layer').onclick = e => openMenu(null, S.layers.map((l, i) => ({ label: l.name, checked: i === S.cur, fn: () => { S.cur = i; l.visible = true; sync(); updateUI(); } })), { x: e.clientX, y: e.clientY - 8 - S.layers.length * 30 });
   $('ptabs').innerHTML = [['props', 'Properties', 'props'], ['materials', 'Materials', 'mode_rendered'], ['layers', 'Layers', 'layers'], ['display', 'Display', 'display'], ['help', 'Help', 'help']].map(([k, l, ic]) => `<div class="ptab" data-p="${k}">${ICON(ic)}<span>${l}</span></div>`).join('') + `<div class="ptab close" title="Close">✕</div>`;
@@ -3379,7 +3380,52 @@ document.addEventListener('keydown', e => {
   if (ch && !e.altKey) { e.preventDefault(); cmdInput.focus(); cmdInput.value += ch; updateAC(); }
 });
 document.addEventListener('keyup', e => { if (e.key === 'Shift') { ptr.shift = false; hoverUpdate(); } });
-window.addEventListener('beforeunload', () => { try { localStorage.setItem('k-rhino-autosave', serialize()); } catch (e) { } });
+/* =========================================================
+   AUTOSAVE — the whole working state (model, layers, views/cameras, display modes, snaps, render settings)
+   is kept in IndexedDB (no size cap like localStorage) and restored on the next visit.
+   ========================================================= */
+const AS = { db: null, lastUi: '', t: 0, at: 0, edited: false, ready: false, doc: null };
+function idb() { if (AS.db) return Promise.resolve(AS.db); return new Promise((res, rej) => { try { const r = indexedDB.open('k-rhino', 1); r.onupgradeneeded = () => r.result.createObjectStore('state'); r.onsuccess = () => res(AS.db = r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
+function idbPut(k, v) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); })); }
+function idbGet(k) { return idb().then(db => new Promise((res, rej) => { const q = db.transaction('state').objectStore('state').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })); }
+function uiState() {
+  return { views: views.map(v => ({ mode: v.mode, target: v.target.toArray(), halfH: v.halfH, dist: v.dist, theta: v.theta, phi: v.phi, lens: v.lens })), active: S.active, maxView: S.maxView, split,
+    osnap: S.osnap, osnapOff: S.osnapOff, gridSnap: S.gridSnap, ortho: S.ortho, planar: S.planar, gumball: S.gumball, theme: S.theme, grid: S.grid, subdFlat: S.subdFlat, rs: RS };
+}
+function applyUi(u) {
+  try {
+    (u.views || []).forEach((s, i) => { const v = views[i]; if (!v || !s) return; v.mode = s.mode || v.mode; v.target.fromArray(s.target || [0, 0, 0]); for (const k of ['halfH', 'dist', 'theta', 'phi', 'lens']) if (Number.isFinite(s[k])) v[k] = s[k]; });
+    if (u.split) Object.assign(split, u.split); if (u.osnap) Object.assign(S.osnap, u.osnap);
+    for (const k of ['osnapOff', 'gridSnap', 'ortho', 'planar', 'gumball', 'subdFlat']) if (typeof u[k] === 'boolean') S[k] = u[k];
+    if (u.grid) Object.assign(S.grid, u.grid); if (u.rs) Object.assign(RS, u.rs);
+    if (innerWidth > 820) { S.maxView = u.maxView ?? null; if (Number.isInteger(u.active)) S.active = u.active; }
+    if (u.theme && u.theme !== S.theme) setTheme(u.theme); else buildGrids();
+    applyEnvironment(); layoutViews(); views.forEach(v => applyMode(v));
+  } catch (e) { console.warn('view restore', e); }
+}
+function asSnapshot() { return { app: 'K-Rhino', version: 2, savedAt: Date.now(), edited: AS.edited || S.undo.length > 0, doc: (_docDirty || AS.doc == null) ? (AS.doc = serialize()) : AS.doc, ui: uiState() }; }
+async function saveNow(sync = false) {
+  if (!AS.ready) return; clearTimeout(AS.t); AS.t = 0;
+  const snap = asSnapshot(); AS.lastUi = JSON.stringify(snap.ui); _docDirty = false;
+  // localStorage copy too when small: it is written synchronously, so it also survives a tab being killed mid-write
+  try { const txt = JSON.stringify(snap); if (txt.length < 3.5e6) localStorage.setItem('k-rhino-autosave2', txt); else localStorage.removeItem('k-rhino-autosave2'); } catch (e) { }
+  if (sync) { idbPut('autosave', snap).catch(() => { }); }
+  else { try { await idbPut('autosave', snap); } catch (e) { } }
+  AS.at = snap.savedAt; const el = $('st-saved'); if (el) { el.textContent = '자동 저장 ' + new Date(AS.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); el.classList.remove('busy'); }
+}
+function scheduleSave() { if (!AS.ready) return; const el = $('st-saved'); if (el) el.classList.add('busy'); clearTimeout(AS.t); AS.t = setTimeout(() => saveNow(), 700); }
+setInterval(() => { if (!AS.ready || AS.t) return; if (_docDirty || JSON.stringify(uiState()) !== AS.lastUi) scheduleSave(); }, 1500);
+window.addEventListener('beforeunload', () => saveNow(true));
+window.addEventListener('pagehide', () => saveNow(true));
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') saveNow(true); });
+async function loadAutosave() {
+  let snap = null;
+  try { snap = await idbGet('autosave'); } catch (e) { }
+  // the localStorage copy is written synchronously on close, so it can be newer than the IndexedDB one: take the newest
+  try { const t = localStorage.getItem('k-rhino-autosave2'); if (t) { const l = JSON.parse(t); if (!snap || (l.savedAt || 0) > (snap.savedAt || 0)) snap = l; } } catch (e) { }
+  if (!snap) { try { const t = localStorage.getItem('k-rhino-autosave'); if (t) { const d = JSON.parse(t); if (d.name !== 'CMF Demo') snap = { doc: t, ui: null, edited: true }; } } catch (e) { } }   // v1 autosave
+  return snap;
+}
 
 /* =========================================================
    DEMO MODEL
@@ -3429,14 +3475,26 @@ async function buildDemo() {
 buildChrome(); buildStatus(); buildGrids(); layoutViews(); setPrompt(); applyEnvironment();
 log('K·Rhino 3D — Rhinoceros-style NURBS/solid modeler (single-file web edition)');
 log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F1 for help.');
-let restored = false;
-try { const s = localStorage.getItem('k-rhino-autosave'); if (s) { const d = JSON.parse(s); if (d.objs && d.objs.length && d.name !== 'CMF Demo') { deserialize(s); restored = true; log(`Autosave restored (${d.objs.length} objects). File ▸ New to start fresh.`); } } } catch (e) { }
+let restored = false, restoredUi = false;
 loadKernel().catch(() => log('ⓘ NURBS kernel is not available on this host — Lite mode: curves, SubD, meshes, booleans and materials all work; FilletEdge/Shell/STEP need the standalone file.'));
-if (!restored) { views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0)))); log('Empty document. Type a command (e.g. Box, Circle, SubDBox) or choose a tool. File ▸ Demo loads a sample model.'); } else views.forEach(v => zoomBox(v, visBox()));
+views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0))));
 S.undo = []; S.redo = [];
 if (innerWidth <= 820) { S.maxView = 1; S.active = 1; layoutViews(); }
 updateUI(); loop();
-requestAnimationFrame(() => requestAnimationFrame(() => { layoutViews(); const b = visBox(); views.forEach(v => zoomBox(v, b.isEmpty() ? new THREE.Box3(V(-30, -30, 0), V(30, 30, 0)) : b)); }));
+const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+(async () => {
+  const snap = await loadAutosave();
+  await firstLayout; layoutViews();
+  try {
+    if (snap && snap.doc) { const d = JSON.parse(snap.doc); if (d.objs && d.objs.length && (snap.edited || d.name !== 'CMF Demo')) { deserialize(snap.doc); restored = true; AS.edited = true; } }
+    if (snap && snap.ui) { applyUi(snap.ui); restoredUi = true; }
+  } catch (e) { console.warn('autosave restore failed', e); }
+  if (restored) { const when = snap.savedAt ? ' · ' + new Date(snap.savedAt).toLocaleString('ko-KR') : ''; log(`이전 작업을 자동으로 불러왔습니다 (${S.objs.length}개 객체${when}). 새로 시작하려면 File ▸ New.`); }
+  else log('Empty document. Type a command (e.g. Box, Circle, SubDBox) or choose a tool. File ▸ Demo loads a sample model.');
+  if (!restoredUi) { const b = visBox(); views.forEach(v => zoomBox(v, b.isEmpty() ? new THREE.Box3(V(-30, -30, 0), V(30, 30, 0)) : b)); }
+  views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
+  AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
+})();
 window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion };
 
 </script>
