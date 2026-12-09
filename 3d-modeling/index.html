@@ -91,27 +91,13 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 #menu .it{display:flex;align-items:center;gap:8px;padding:3px 10px 3px 4px;border-radius:3px;cursor:default;white-space:nowrap}#menu .it:hover{background:var(--acbg)}#menu .it .ic{width:18px;height:18px}
 #menu .it em{margin-left:auto;padding-left:18px;color:var(--tx2);font-style:normal;font-size:11px;max-width:260px;overflow:hidden;text-overflow:ellipsis}#menu .it.chk span::after{content:"  ✓";color:var(--ac);font-weight:700}
 #menu hr{border:none;border-top:1px solid var(--bd2);margin:3px 4px}
-#mdock{display:none}
-/* ---------- mobile / tablet ---------- */
-@media (max-width:820px){
-  html,body{font-size:15px}
-  #titlebar .t span{display:none}
-  #menubar{height:30px}#menubar .mi{padding:6px 10px}
-  #cmdhist{height:40px;font-size:13px;line-height:17px}
-  #cmdline{font-size:14px}#cmdinput{font-size:16px}#cmdprompt{max-width:68%}
-  #tbtabs .tab{padding:5px 12px}
-  #toolbar{height:42px}.tb{width:36px;height:36px}.tb .ic{width:26px;height:26px}
-  #main{grid-template-columns:1fr}#sidebar{display:none}
-  #panels{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));height:58vh;z-index:40;transform:translateY(calc(100% + 120px));transition:transform .22s;box-shadow:0 -8px 24px #0004;border-top:1px solid var(--bd);border-radius:12px 12px 0 0;max-width:820px;margin:0 auto}
-  body.panel-open #panels{transform:none}.ptab.close{display:flex}.ptab{padding:8px 9px}
-  .prow{grid-template-columns:110px 1fr}.prow input:not([type=checkbox]),.prow select{height:32px;font-size:16px}
-  #osnapbar{height:32px}#statusbar{height:30px}#st-coords{min-width:270px}
-  #mdock{display:flex;gap:2px;overflow-x:auto;padding:4px 6px calc(4px + env(safe-area-inset-bottom));background:var(--ui2);border-top:1px solid var(--bd);scrollbar-width:none}
-  #mdock .tb{width:auto;min-width:52px;height:54px;display:flex;flex-direction:column;gap:1px}#mdock .tb b{font-size:10.5px;font-weight:500}
-  #statusbar{padding-bottom:0}
-  .vtitle{font-size:14px;padding:3px 8px}
-}
 #st-saved{color:#2a8a3a;white-space:nowrap}#st-saved.busy{color:#999}body[data-theme=dark] #st-saved{color:#6fd07f}
+#sweepdlg{position:absolute;left:14px;top:40px;z-index:40;width:290px;background:var(--panel,#f4f4f4);border:1px solid var(--bd,#bbb);border-radius:6px;box-shadow:0 6px 24px rgba(0,0,0,.25);font:12px system-ui,sans-serif;color:var(--fg,#222);padding:0 0 8px}
+#sweepdlg .sd-h{cursor:move;user-select:none;font-weight:600;padding:8px 10px;border-bottom:1px solid var(--bd,#ccc);background:var(--ui,#e9e9e9);border-radius:6px 6px 0 0}
+#sweepdlg .sd-g{padding:6px 10px;border-bottom:1px solid rgba(0,0,0,.07);display:flex;flex-direction:column;gap:3px}#sweepdlg .sd-g.dis{opacity:.45;pointer-events:none}
+#sweepdlg label{display:flex;align-items:center;gap:5px}#sweepdlg small{opacity:.7}#sweepdlg input[type=range]{width:100%}
+#sweepdlg .sd-info{padding:6px 10px;font-size:11px;opacity:.85;min-height:28px}#sweepdlg .sd-b{display:flex;gap:6px;justify-content:flex-end;padding:4px 10px 0}
+#sweepdlg button{padding:4px 14px;border:1px solid var(--bd,#aaa);border-radius:4px;background:var(--ui,#eee);color:inherit;cursor:pointer}#sweepdlg button.pri{background:#2b6fd6;color:#fff;border-color:#2b6fd6}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -129,7 +115,6 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
   <div id="cmdwin"><div id="cmdhist"></div><div id="cmdline"><span id="cmdprompt">Command:</span><input id="cmdinput" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"><div id="cmdac"></div></div></div>
   <div id="osnapbar"></div>
   <div id="statusbar"></div>
-  <div id="mdock"></div>
 </div>
 <div id="menu"></div>
 <input type="file" id="filein" hidden>
@@ -196,6 +181,46 @@ function solveDense(A, B) { // A n×n, B n×3 → X (Gaussian elimination, parti
   for (let c = 0; c < n; c++) { let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r; [A[c], A[piv]] = [A[piv], A[c]]; [B[c], B[piv]] = [B[piv], B[c]];
     const d = A[c][c] || 1e-12; for (let r = 0; r < n; r++) { if (r === c) continue; const f = A[r][c] / d; if (!f) continue; for (let k = c; k < n; k++) A[r][k] -= f * A[c][k]; for (let k = 0; k < 3; k++) B[r][k] -= f * B[c][k]; } }
   return B.map((r, i) => r.map(x => x / A[i][i]));
+}
+/* ---- tensor-product sweep surface (exact at every station, cubic between) ---- */
+function interpMatrix(t, p) {   // clamped knots by averaging + basis matrix for parameters t (ascending, 0..1)
+  const n = t.length - 1, U = []; for (let i = 0; i <= p; i++) U.push(0);
+  for (let j = 1; j <= n - p; j++) { let s = 0; for (let i = j; i < j + p; i++) s += t[i]; U.push(s / p); }
+  for (let i = 0; i <= p; i++) U.push(1);
+  const A = t.map(tt => { const row = new Array(n + 1).fill(0), k = findSpan(U, p, n + 1, tt), N = basisFuns(k, tt, p, U); for (let j = 0; j <= p; j++) row[k - p + j] = N[j]; return row; });
+  return { U, A };
+}
+function solveMulti(A, B) {   // A n×n, B n×m (any m) → X
+  const n = A.length, m = B[0].length; A = A.map(r => r.slice()); B = B.map(r => r.slice());
+  for (let c = 0; c < n; c++) { let piv = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[piv][c])) piv = r; [A[c], A[piv]] = [A[piv], A[c]]; [B[c], B[piv]] = [B[piv], B[c]];
+    const d = A[c][c] || 1e-14; for (let r = 0; r < n; r++) { if (r === c) continue; const f = A[r][c] / d; if (!f) continue; for (let k = c; k < n; k++) A[r][k] -= f * A[c][k]; const Br = B[r], Bc = B[c]; for (let k = 0; k < m; k++) Br[k] -= f * Bc[k]; } }
+  return B.map((r, i) => r.map(x => x / A[i][i]));
+}
+function asNurbs(sec) {   // curve object → {pts, w, U, p} clamped NURBS data (poly → degree 1)
+  if (sec.kind === 'poly') { const P = sec.pts.map(q => q.slice()); if (sec.closed) P.push(P[0].slice()); const n = P.length, U = [0, 0]; for (let i = 1; i < n - 1; i++) U.push(i / (n - 1)); U.push(1, 1); return { pts: P, w: null, U, p: 1 }; }
+  const D = nurbsDef(sec); if (D.periodic) return null;
+  return { pts: D.H.map(h => [h[0] / h[3], h[1] / h[3], h[2] / h[3]]), w: sec.w ? sec.w.slice() : null, U: D.U.slice(), p: D.p };
+}
+function compatibleSections(secs) {
+  const A = secs.map(asNurbs); if (A.some(a => !a)) return null; const a0 = A[0];
+  for (const a of A) { if (a.pts.length !== a0.pts.length || a.p !== a0.p || a.U.length !== a0.U.length || a.U.some((u, i) => Math.abs(u - a0.U[i]) > 1e-9)) return null;
+    if (!!a.w !== !!a0.w || (a.w && a.w.some((w, i) => Math.abs(w - a0.w[i]) > 1e-9))) return null; }
+  // normalise knots to 0..1
+  const u0 = a0.U[0], u1 = a0.U.at(-1); return { secs: A, U: a0.U.map(u => (u - u0) / (u1 - u0)), p: a0.p, w: a0.w };
+}
+function resampledSections(secs, M) {   // make any sections compatible: M+1 arc-length samples, same parameters for all
+  const t = []; for (let i = 0; i <= M; i++) t.push(i / M); const { U, A } = interpMatrix(t, 3);
+  const out = secs.map(c => { const P = resample(curvePts(c), M); return { pts: solveMulti(A, P.map(q => [q.x, q.y, q.z])) }; });
+  return { secs: out, U, p: 3, w: null };
+}
+/* stations at parameters v (0..1): returns NURBS surface data {poles[i][k], weights[i]|null, Uu, Uv, pu, pv} */
+function sweepNet(secs, v, M = 48) {
+  const C = compatibleSections(secs) || resampledSections(secs, M), nk = C.secs.length, nu = C.secs[0].pts.length;
+  const pv = Math.min(3, nk - 1), { U: Uv, A } = interpMatrix(v, pv);
+  const B = C.secs.map(s => { const r = []; for (const q of s.pts) r.push(q[0], q[1], q[2]); return r; });
+  const X = solveMulti(A, B);   // control rows in v
+  const poles = []; for (let i = 0; i < nu; i++) { const col = []; for (let k = 0; k < nk; k++) col.push([X[k][3 * i], X[k][3 * i + 1], X[k][3 * i + 2]]); poles.push(col); }
+  return { poles, weights: C.w, Uu: C.U, Uv, pu: C.p, pv };
 }
 /* global interpolation through points (chord-length, knot averaging) */
 function interpCurve(Q, closed) {
@@ -661,8 +686,12 @@ function brepTess(o) {
   });
 }
 function brepProps(o) {
-  return memo(o, 'props', () => { const sh = shapeOf(o), g = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(sh, g, false, false); const area = g.Mass(); let vol = 0;
-    if (o.solid) { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, true, false, false); vol = Math.abs(g2.Mass()); } return { area, vol }; });
+  // adaptive integration (relative error 1e-7) — the plain Gauss rule is off by ~1e-4 on rational / swept surfaces
+  return memo(o, 'props', () => { const sh = shapeOf(o), g = new OC.GProp_GProps(); let area;
+    try { OC.BRepGProp.SurfaceProperties(sh, g, 1e-7, false); area = g.Mass(); } catch (e) { const g1 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(sh, g1, false, false); area = g1.Mass(); }
+    let vol = 0;
+    if (o.solid) { try { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, 1e-7, true, false); vol = Math.abs(g2.Mass()); } catch (e) { const g3 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g3, true, false, false); vol = Math.abs(g3.Mass()); } }
+    if (!(vol >= 0) || !isFinite(vol)) vol = 0; return { area, vol }; });
 }
 /* ---------- builders ---------- */
 const ax2 = (o, n, x) => x ? new OC.gp_Ax2(gP(o), gD(n), gD(x)) : new OC.gp_Ax2(gP(o), gD(n));
@@ -698,6 +727,24 @@ function occRevolve(o, a, d, ang) {
 }
 function occLoft(curves, solid) {
   const ts = new OC.BRepOffsetAPI_ThruSections(!!solid, false, 1e-6); curves.forEach(o => ts.AddWire(OC.TopoDS.Wire(curveToWire(o)))); ts.CheckCompatibility(true); ts.Build(oP()); return mkBrep(ts.Shape(), { sub: 'Loft' });
+}
+function knotsMults(U) { const k = [], m = []; for (const u of U) { if (k.length && Math.abs(u - k.at(-1)) < 1e-12) m[m.length - 1]++; else { k.push(u); m.push(1); } }
+  const K = new OC.NCollection_Array1_double(1, k.length), Mu = new OC.NCollection_Array1_int(1, k.length); k.forEach((x, i) => { K.SetValue(i + 1, x); Mu.SetValue(i + 1, m[i]); }); return [K, Mu]; }
+function occNetSurface(net, cap, sub) {
+  const nu = net.poles.length, nv = net.poles[0].length, P = new OC.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
+  for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) { const q = net.poles[i][k]; P.SetValue(i + 1, k + 1, new OC.gp_Pnt(q[0], q[1], q[2])); }
+  const [Ku, Mu] = knotsMults(net.Uu), [Kv, Mv] = knotsMults(net.Uv); let srf;
+  if (net.weights) { const W = new OC.NCollection_Array2_double(1, nu, 1, nv); for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) W.SetValue(i + 1, k + 1, net.weights[i]); srf = new OC.Geom_BSplineSurface(P, W, Ku, Kv, Mu, Mv, net.pu, net.pv, false, false); }
+  else srf = new OC.Geom_BSplineSurface(P, Ku, Kv, Mu, Mv, net.pu, net.pv, false, false);
+  const face = new OC.BRepBuilderAPI_MakeFace(srf, 1e-7).Face();
+  // a closed section gives a surface closed in u: sew its seam so it becomes one closed tube (and can be capped)
+  let sh = face; const Z = shapeSize(face).size;
+  const closedU = nu > 2 && net.poles[0].every((q, k) => A2V(q).distanceTo(A2V(net.poles[nu - 1][k])) < Z * 1e-7);
+  const closedV = nv > 2 && net.poles.every(col => A2V(col[0]).distanceTo(A2V(col[nv - 1])) < Z * 1e-7);
+  if (closedU || closedV) sh = sewFaces([sh], Z * 1e-6);   // closed section / closed rails: sew the seam(s) so it is one watertight tube or ring
+  let b = mkBrep(sh, { sub });
+  if (cap) { try { b = occCap(b).brep; b.sub = sub; } catch (e) { } }
+  return b;
 }
 function occSweep1(rail, profiles, solid) {
   const ps = new OC.BRepOffsetAPI_MakePipeShell(OC.TopoDS.Wire(curveToWire(rail))); profiles.forEach(o => ps.Add(OC.TopoDS.Wire(curveToWire(o)), false, false)); ps.Build(oP()); if (solid && profiles.every(p => p.closed)) ps.MakeSolid(); return mkBrep(ps.Shape(), { sub: 'Sweep' });
@@ -846,6 +893,26 @@ function cutterShapes(cutters, viewDir, size) {
     const w = curveToWire(c), L = size * 4, t = new OC.gp_Trsf(); t.SetTranslation(gV(viewDir.clone().multiplyScalar(-L)));
     const moved = new OC.BRepBuilderAPI_Transform(w, t, true, false).Shape(); return new OC.BRepPrimAPI_MakePrism(moved, gV(viewDir.clone().multiplyScalar(2 * L)), false, true).Shape(); });
 }
+/* extend a cutting surface past its edges (planes, extrusions, cylinders… — anything whose surface is defined beyond the face)
+   so a cutter that stops just short of the far edge still cuts all the way through, like extending it by hand */
+function extendedCutter(c, size) {
+  if (c.type !== 'brep') return null; const faces = []; let changed = false;
+  for (const F of faceList(c)) {
+    let out = F;
+    try {
+      const ad = new OC.BRepAdaptor_Surface(F, true), u0 = ad.FirstUParameter(), u1 = ad.LastUParameter(), v0 = ad.FirstVParameter(), v1 = ad.LastVParameter();
+      const srf = OC.BRep_Tool.Surface(F), T = OC.GeomAbs_SurfaceType, ty = ad.GetType();
+      // extend only along straight parameter directions: both for planes, the straight (v) direction for cylinders/cones/extrusions
+      let tries = null;
+      if (ty === T.GeomAbs_Plane) tries = [[size, size]];
+      else if (ty === T.GeomAbs_Cylinder || ty === T.GeomAbs_Cone || ty === T.GeomAbs_SurfaceOfExtrusion) tries = [[0, size]];
+      if (!tries) { faces.push(F); continue; }
+      for (const [eu, ev] of tries) { try { const mf = new OC.BRepBuilderAPI_MakeFace(srf, u0 - eu, u1 + eu, v0 - ev, v1 + ev, 1e-7); if (mf.IsDone()) { out = mf.Face(); changed = true; break; } } catch (e) { } }
+    } catch (e) { }
+    faces.push(out);
+  }
+  return changed ? mkBrep(faces.length === 1 ? faces[0] : compound(faces), { sub: 'Extended cutter' }) : null;
+}
 /* split a brep's skin into regions separated by the cutters */
 function occSplitRegions(o, cutters, viewDir) {
   const S = shapeSize(shapeOf(o)); const tools = cutterShapes(cutters, viewDir, S.size);
@@ -867,6 +934,10 @@ function occSplitRegions(o, cutters, viewDir) {
 }
 /* split a closed solid with cutters (surfaces, solids, or curves projected along the view) into closed solid pieces:
    the part of the cutting surface inside the solid becomes the new face of every piece */
+function occFuseSolids(shapes) {   // re-join the pieces that remain after removing one (they share the cut faces)
+  if (shapes.length < 2) return shapes; let f = shapes[0];
+  try { for (const x of shapes.slice(1)) f = new OC.BRepAlgoAPI_Fuse(f, x, oP()).Shape(); const u = new OC.ShapeUpgrade_UnifySameDomain(f, true, true, false); u.Build(); const sol = explore(u.Shape(), 'TopAbs_SOLID'); return sol.length ? sol : shapes; } catch (e) { return shapes; }
+}
 function occSplitSolid(o, cutters, viewDir) {
   const sh = shapeOf(o), Z = shapeSize(sh), tools = cutterShapes(cutters, viewDir, Z.size);
   const sp = new OC.BRepAlgoAPI_Splitter(); sp.SetArguments(oList([sh])); sp.SetTools(oList(tools)); sp.Build(oP());
@@ -2012,7 +2083,7 @@ function log(t) { const d = document.createElement('div'); d.textContent = t; hi
 function setPrompt() {
   const r = S.req; promptEl.innerHTML = '';
   if (!r) { promptEl.textContent = 'Command:'; cmdInput.placeholder = ''; return; }
-  let txt = r.prompt; if (r.def != null) txt += ` <${r.def}>`;
+  let txt = r.prompt; if (r.def != null && typeof r.def !== "boolean") txt += ` <${r.def}>`;
   promptEl.append(document.createTextNode(txt + ' '));
   if (r.options && r.options.length) {
     promptEl.append(document.createTextNode('( '));
@@ -2301,8 +2372,9 @@ function circleFrom3(a, b, c) { // circumcircle through three points (any plane)
   const ctr = a.clone().add(n.clone().cross(ab).multiplyScalar(ac.lengthSq()).add(ac.clone().cross(n).multiplyScalar(ab.lengthSq())).multiplyScalar(1 / (2 * nn)));
   const nrm = n.normalize(), u = a.clone().sub(ctr).normalize(), v = nrm.clone().cross(u); return { c: ctr, r: a.distanceTo(ctr), P: { u, v, n: nrm } };
 }
-let circleMode = 'Center';
+let circleMode = 'Center', circleNext = null;   // like Rhino, Circle starts in Center mode each time (Circle2Pt/3Pt pre-set it once)
 def('Circle', 'circle', '원을 그립니다. 중심+반지름(기본), 2Point(지름 양끝 두 점), 3Point(원 위의 세 점) 옵션.', async () => {
+  circleMode = circleNext || 'Center'; circleNext = null;
   const P = P_(); let first;
   for (;;) { const r = await getPoint(circleMode === 'Center' ? 'Center of circle' : circleMode === '2Point' ? 'Start of diameter' : 'First point on circle', { options: ['Center', '2Point', '3Point'].filter(m => m !== circleMode) }); if (r && r.option) { circleMode = r.option; log(`Circle mode: ${circleMode}`); continue; } first = r; break; }
   if (circleMode === 'Center') {
@@ -2319,10 +2391,11 @@ def('Circle', 'circle', '원을 그립니다. 중심+반지름(기본), 2Point(�
   const c = await getPoint('Third point on circle', { base: b, preview: p => { const k = circleFrom3(a, b, p); return k ? [arcPts(k.c, k.P.u, k.P.v, k.r, 0, Math.PI * 2, 96)] : [[a, b, p]]; } });
   const k = circleFrom3(a, b, c); if (!k) return log('Points are collinear — no circle.'); commitAdd(mkCircle(k.c, k.P, k.r));
 }, { alias: ['ci'] });
-def('Circle2Pt', 'circle2', '지름의 양 끝 두 점으로 원을 그립니다.', () => { circleMode = '2Point'; runCommand('Circle'); }, { t: 1 });
-def('Circle3Pt', 'circle3', '원 위의 세 점을 지나는 원을 그립니다.', () => { circleMode = '3Point'; runCommand('Circle'); }, { t: 1 });
-let arcMode = 'Center';
+def('Circle2Pt', 'circle2', '지름의 양 끝 두 점으로 원을 그립니다.', () => { circleNext = '2Point'; runCommand('Circle'); }, { t: 1 });
+def('Circle3Pt', 'circle3', '원 위의 세 점을 지나는 원을 그립니다.', () => { circleNext = '3Point'; runCommand('Circle'); }, { t: 1 });
+let arcMode = 'Center', arcNext = null;
 def('Arc', 'arc', '원호를 그립니다. 중심·시작·끝각(기본) 또는 StartPoint(시작점·끝점·호 위의 점 — 3점 원호).', async () => {
+  arcMode = arcNext || 'Center'; arcNext = null;
   const P = P_(); let first;
   for (;;) { const r = await getPoint(arcMode === 'Center' ? 'Center of arc' : 'Start of arc', { options: [arcMode === 'Center' ? 'StartPoint' : 'Center'] }); if (r && r.option) { arcMode = r.option; continue; } first = r; break; }
   if (arcMode === 'StartPoint') {
@@ -2341,7 +2414,7 @@ def('Arc', 'arc', '원호를 그립니다. 중심·시작·끝각(기본) 또는
   const A = typeof e === 'number' ? e * DEG : sweep(e);
   commitAdd(arcNurbs(c, u.clone().multiplyScalar(r), w.clone().multiplyScalar(r), 0, A, { snaps: { Cen: [V2A(c)] }, sub: 'Arc' }));
 });
-def('Arc3Pt', 'arc3', '시작점·끝점·호 위의 한 점으로 원호를 그립니다.', () => { arcMode = 'StartPoint'; runCommand('Arc'); }, { t: 1 });
+def('Arc3Pt', 'arc3', '시작점·끝점·호 위의 한 점으로 원호를 그립니다.', () => { arcNext = 'StartPoint'; runCommand('Arc'); }, { t: 1 });
 def('Ellipse', 'ellipse', '중심, 첫 번째 축 끝, 두 번째 축 길이로 타원을 그립니다.', async () => {
   const P = P_(), c = await getPoint('Ellipse center'), a = await getPoint('End of first axis', { base: c });
   const av = a.clone().sub(c); av.addScaledVector(P.n, -av.dot(P.n)); const ra = av.length(); if (ra < 1e-9) return; const u = av.normalize(), w = P.n.clone().cross(u);
@@ -2748,7 +2821,6 @@ def('Sweep1', 'sweep', '레일 커브 하나를 따라 단면 커브를 스윕�
    2 rails: chord rail1→rail2 + sweep direction (uniform scale with the chord, or MaintainHeight);
    3 rails: the triangle of the three rail points (the section is stretched to touch all three rails).
    Section copies are exact (control points transformed; NURBS are affine-invariant) and lofted. */
-let sweepMaintainH = false, sweepClosed = false;
 function polyParamOf(P, p) { let best = { d: Infinity, f: 0 }, acc = 0; const L = polyLen(P) || 1;
   for (let i = 0; i < P.length - 1; i++) { const a = P[i], v = P[i + 1].clone().sub(a), l = v.length(), t = clamp(p.clone().sub(a).dot(v) / (l * l || 1), 0, 1), q = a.clone().addScaledVector(v, t), d = q.distanceTo(p); if (d < best.d) best = { d, f: (acc + t * l) / L, q }; acc += l; }
   return best; }
@@ -2764,20 +2836,44 @@ function mapCurve(prof, M, N) {   // exact for native curves (poly / NURBS incl.
   if (prof.type === 'curve' && (prof.kind === 'poly' || prof.kind === 'nurbs')) { const n = xformObj(prof, M); delete n.id; return n; }   // keeps analytic circles/arcs exact
   const P = resample(curvePts(prof), N || 48).map(q => q.applyMatrix4(M)); if (prof.closed) P.pop(); return interpCurve(P, !!prof.closed);
 }
+/* exact curve evaluator with arc-length parametrisation (display polylines are far too coarse for an accurate sweep) */
+function exactCurve(o, n = 1600) {
+  let at, t0 = 0, t1 = 1;
+  if (o.type === 'curve' && o.kind === 'nurbs') { const D = nurbsDef(o); t0 = D.a; t1 = D.b; at = t => evalD(D, clamp(t, t0, t1)); }
+  else { const P = curvePts(o); at = t => pointAtLen(P, clamp(t, 0, 1)); n = Math.max(n, P.length * 8); }
+  const T = [], P = [], L = [0]; for (let i = 0; i <= n; i++) { const t = t0 + (t1 - t0) * i / n; T.push(t); P.push(at(t)); if (i) L.push(L[i - 1] + P[i].distanceTo(P[i - 1])); }
+  const len = L[n] || 1;
+  const tAtLen = f => { const s = clamp(f, 0, 1) * len; let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (L[m] < s) lo = m; else hi = m; } const k = (s - L[lo]) / ((L[hi] - L[lo]) || 1); return T[lo] + (T[hi] - T[lo]) * k; };
+  const lenAtT = t => { let lo = 0, hi = n; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] < t) lo = m; else hi = m; } const k = (t - T[lo]) / ((T[hi] - T[lo]) || 1); return (L[lo] + (L[hi] - L[lo]) * k) / len; };
+  const closestT = q => { let bi = 0, bd = Infinity; for (let i = 0; i <= n; i++) { const d = P[i].distanceToSquared(q); if (d < bd) { bd = d; bi = i; } }
+    let a = T[Math.max(0, bi - 1)], b = T[Math.min(n, bi + 1)]; for (let k = 0; k < 50; k++) { const m1 = a + (b - a) * .382, m2 = a + (b - a) * .618; if (at(m1).distanceToSquared(q) < at(m2).distanceToSquared(q)) b = m2; else a = m1; } return (a + b) / 2; };
+  return { at, P, T, len, t0, t1, atLen: f => at(tAtLen(f)), lenAtT, closestT, rev: false };
+}
+function reversedCurve(E) { return { ...E, P: E.P.slice().reverse(), atLen: f => E.atLen(1 - f), lenAtT: t => 1 - E.lenAtT(t), rev: true }; }
+function contactOn(prof, rail) {   // closest point pair profile↔rail, refined on the exact curves
+  let best = { d: Infinity }; for (let i = 0; i < prof.P.length; i += 2) { const q = prof.P[i]; const t = rail.closestT(q); const r = rail.at(t), d = r.distanceTo(q); if (d < best.d) best = { d, tp: prof.T[i], tr: t }; }
+  let { tp, tr } = best; const span = (prof.t1 - prof.t0) / prof.P.length * 4;
+  for (let it = 0; it < 6; it++) { let a = Math.max(prof.t0, tp - span), b = Math.min(prof.t1, tp + span); const R = rail.at(tr);
+    for (let k = 0; k < 40; k++) { const m1 = a + (b - a) * .382, m2 = a + (b - a) * .618; if (prof.at(m1).distanceToSquared(R) < prof.at(m2).distanceToSquared(R)) b = m2; else a = m1; } tp = (a + b) / 2; tr = rail.closestT(prof.at(tp)); }
+  const p = prof.at(tp), r = rail.at(tr); return { p, d: p.distanceTo(r), f: rail.lenAtT(tr) };
+}
 function multiSweep(rails, profs, opts = {}) {
-  const n = rails.length; let RP = rails.map(r => curvePts(r));
+  const n = rails.length; const RE = rails.map(r => exactCurve(r));
   // orient rails like rail 1
-  for (let i = 1; i < n; i++) { const a = RP[0], b = RP[i]; if (a[0].distanceTo(b[0]) + a.at(-1).distanceTo(b.at(-1)) > a[0].distanceTo(b.at(-1)) + a.at(-1).distanceTo(b[0]) + 1e-9) RP[i] = b.slice().reverse(); }
-  const closedRails = rails.every(r => r.closed);
-  const railAt = (i, f) => pointAtLen(RP[i], f), dirAt = f => { const d = V(); for (let i = 0; i < n; i++) { const a = railAt(i, Math.max(0, f - .002)), b = railAt(i, Math.min(1, f + .002)); d.add(b.sub(a).normalize()); } return d.normalize(); };
+  for (let i = 1; i < n; i++) { const a = RE[0].P, b = RE[i].P; if (a[0].distanceTo(b[0]) + a.at(-1).distanceTo(b.at(-1)) > a[0].distanceTo(b.at(-1)) + a.at(-1).distanceTo(b[0]) + 1e-9) RE[i] = reversedCurve(RE[i]); }
+  const RP = RE.map(e => e.P), closedRails = rails.every(r => r.closed);
+  const railAt = (i, f) => RE[i].atLen(f), dirAt = f => { const d = V(); for (let i = 0; i < n; i++) { const a = railAt(i, Math.max(0, f - .002)), b = railAt(i, Math.min(1, f + .002)); d.add(b.sub(a).normalize()); } return d.normalize(); };
   // each profile: where it touches every rail, its parameter and its reference frame
   const P = profs.map(pr => {
-    const C = curvePts(pr), hits = RP.map(R => { const c = closestBetween(C, R); const f = polyParamOf(R, c.pb).f; return { d: c.d, p: c.pa, f }; });
+    const C = curvePts(pr), PE = exactCurve(pr, 800), hits = RE.map(R => contactOn(PE, R));
     const size = polyLen(C) + 1e-9; if (hits.some(h => h.d > Math.max(1e-3, size * 0.02))) throw Object.assign(new Error('Each cross-section curve must touch every rail (snap its ends/points to the rails).'), { user: true });
     const f = hits[0].f, E0 = sweepFrame(hits.map(h => h.p), n, dirAt(f)); const M0i = frameMatrix(E0).invert();
     return { pr, f, A0: hits[0].p, M0i, L0: hits[0].p.distanceTo(hits[1].p) };
   }).sort((a, b) => a.f - b.f);
-  const span = P.length > 1 ? [P[0].f, P.at(-1).f] : [0, 1], segs = Math.max(...RP.map(R => R.length)), N = clamp(segs, 16, 48);
+  const span = P.length > 1 ? [P[0].f, P.at(-1).f] : [0, 1];
+  // station count: enough for the rails' turning (≈ every 4°) and length, unless given
+  let turn = 0; for (const R of RP) { let t = 0; for (let i = 1; i < R.length - 1; i++) { const a = R[i].clone().sub(R[i - 1]), b = R[i + 1].clone().sub(R[i]); if (a.lengthSq() > 0 && b.lengthSq() > 0) t += a.angleTo(b); } turn = Math.max(turn, t); }
+  const N = opts.N || clamp(Math.ceil(turn / (4 * Math.PI / 180)) + 12, 16, 96);
   const fs = []; if (P.length > 1) { for (let k = 0; k < P.length - 1; k++) { const m = Math.max(2, Math.round(N * (P[k + 1].f - P[k].f))); for (let j = 0; j < m; j++) fs.push(P[k].f + (P[k + 1].f - P[k].f) * j / m); } fs.push(P.at(-1).f); }
   else for (let j = 0; j <= N; j++) fs.push(span[0] + (span[1] - span[0]) * j / N);
   if (closedRails && P.length === 1) fs.pop();
@@ -2788,12 +2884,96 @@ function multiSweep(rails, profs, opts = {}) {
     let k = 0; while (k < P.length - 2 && f > P[k + 1].f) k++;
     if (P.length === 1 || Math.abs(f - P[k].f) < 1e-9) return mapCurve(P[k].pr, at(P[k]));
     if (Math.abs(f - P[k + 1].f) < 1e-9) return mapCurve(P[k + 1].pr, at(P[k + 1]));
-    const t = (f - P[k].f) / (P[k + 1].f - P[k].f), s = t * t * (3 - 2 * t), Nn = 48;   // blend two section shapes
+    const t = (f - P[k].f) / (P[k + 1].f - P[k].f), s = opts.blend === 'global' ? t : t * t * (3 - 2 * t), Nn = 48;   // blend two section shapes (Local = ease in/out, Global = linear)
     const a = resample(curvePts(P[k].pr), Nn).map(q => q.applyMatrix4(at(P[k]))), b = resample(curvePts(P[k + 1].pr), Nn).map(q => q.applyMatrix4(at(P[k + 1])));
     const Q = a.map((q, i) => q.lerp(b[i], s)); const cl = !!P[k].pr.closed; if (cl) Q.pop(); return interpCurve(Q, cl);
   });
-  if (closedRails && P.length === 1) sections.push(sections[0]);
+  if (closedRails && P.length === 1) { sections.push(sections[0]); fs.push(fs[0] + 1); }
+  const f0 = fs[0], f1 = fs.at(-1); sections.v = fs.map(f => (f - f0) / ((f1 - f0) || 1));
   return sections;
+}
+/* ---------- Sweep options (Rhino "Sweep 2 Rails Options"-style dialog with live preview) ---------- */
+const SWO = { blend: 'local', maintainH: false, sec: 'keep', N: 8, tol: 0.01, stations: 0, solid: false };
+function lsqCurve(P, N, closed) {   // least-squares cubic with N control points through sampled points P (ends fixed)
+  N = Math.max(4, Math.min(N, P.length - 1)); const p = 3, M = P.length - 1, L = [0]; for (let i = 1; i <= M; i++) L.push(L[i - 1] + P[i].distanceTo(P[i - 1]));
+  const t = L.map(x => x / (L[M] || 1)), U = [0, 0, 0, 0]; for (let j = 1; j <= N - 4; j++) U.push(j / (N - 3)); U.push(1, 1, 1, 1);
+  const rows = t.map(tt => { const r = new Array(N).fill(0), k = findSpan(U, p, N, tt), B = basisFuns(k, tt, p, U); for (let j = 0; j <= p; j++) r[k - p + j] = B[j]; return r; });
+  const P0 = P[0], Pn = P[M], inner = N - 2, AtA = [...Array(inner)].map(() => new Array(inner).fill(0)), AtR = [...Array(inner)].map(() => [0, 0, 0]);
+  for (let i = 1; i < M; i++) { const r = rows[i], R = P[i].clone().addScaledVector(P0, -r[0]).addScaledVector(Pn, -r[N - 1]);
+    for (let a = 1; a < N - 1; a++) { if (!r[a]) continue; for (let b = 1; b < N - 1; b++) if (r[b]) AtA[a - 1][b - 1] += r[a] * r[b]; AtR[a - 1][0] += r[a] * R.x; AtR[a - 1][1] += r[a] * R.y; AtR[a - 1][2] += r[a] * R.z; } }
+  const X = inner ? solveMulti(AtA, AtR) : []; const pts = [[P0.x, P0.y, P0.z], ...X, [Pn.x, Pn.y, Pn.z]];
+  const c = { type: 'curve', kind: 'nurbs', deg: 3, pts, knots: U, closed: !!closed }; let dev = 0; const D = nurbsDef(c); t.forEach((tt, i) => { dev = Math.max(dev, evalD(D, tt).distanceTo(P[i])); });
+  return { c, dev };
+}
+function prepProfiles(profs, o) {
+  if (o.sec === 'keep') return profs;
+  return profs.map(pr => { const E = exactCurve(pr, 600), P = []; for (let i = 0; i <= 160; i++) P.push(E.atLen(i / 160));
+    if (o.sec === 'rebuild') return { ...lsqCurve(P, o.N, pr.closed).c, id: pr.id };
+    for (let N = 4; N <= 80; N++) { const r = lsqCurve(P, N, pr.closed); if (r.dev <= o.tol || N === 80) return { ...r.c, id: pr.id }; } });
+}
+function sweepSections(rails, profs, o) { return multiSweep(rails, prepProfiles(profs, o), { maintainHeight: o.maintainH, blend: o.blend, N: o.stations || undefined }); }
+function netEval(net, u, v) {
+  const nu = net.poles.length, nv = net.poles[0].length, ku = findSpan(net.Uu, net.pu, nu, u), kv = findSpan(net.Uv, net.pv, nv, v), Bu = basisFuns(ku, u, net.pu, net.Uu), Bv = basisFuns(kv, v, net.pv, net.Uv);
+  let x = 0, y = 0, z = 0, w = 0; for (let a = 0; a <= net.pu; a++) { const i = ku - net.pu + a, wi = net.weights ? net.weights[i] : 1; for (let b = 0; b <= net.pv; b++) { const q = net.poles[i][kv - net.pv + b], f = Bu[a] * Bv[b] * wi; x += f * q[0]; y += f * q[1]; z += f * q[2]; w += f; } }
+  return V(x / w, y / w, z / w);
+}
+function sweepPreview(net, rails) {
+  const n = 36, G = []; for (let a = 0; a <= n; a++) { const row = []; for (let b = 0; b <= n; b++) row.push(netEval(net, a / n, b / n)); G.push(row); }
+  const wires = []; for (let a = 0; a <= n; a += 6) wires.push(G[a]); for (let b = 0; b <= n; b += 3) wires.push(G.map(r => r[b]));
+  const pos = []; for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) { const p00 = G[a][b], p10 = G[a + 1][b], p01 = G[a][b + 1], p11 = G[a + 1][b + 1]; pos.push(...p00.toArray(), ...p10.toArray(), ...p11.toArray(), ...p00.toArray(), ...p11.toArray(), ...p01.toArray()); }
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.computeVertexNormals();
+  const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#4a8fe0', transparent: true, opacity: .28, side: THREE.DoubleSide, depthWrite: false })); mesh.renderOrder = 4;
+  // how closely the surface follows the rails (sampled)
+  let dev = 0;
+  for (const r of rails) { const E = exactCurve(r, 400); for (let i = 0; i <= 30; i++) { const q = E.atLen(i / 30);
+    let ba = 0, bb = 0, bd = Infinity; for (let a = 0; a <= n; a++) for (let b = 0; b <= n; b++) { const d = G[a][b].distanceToSquared(q); if (d < bd) { bd = d; ba = a / n; bb = b / n; } }
+    let u = ba, v = bb, st = 1 / n; for (let it = 0; it < 40 && st > 1e-7; it++) { let moved = false;
+      for (const [du, dv] of [[st, 0], [-st, 0], [0, st], [0, -st]]) { const uu = clamp(u + du, 0, 1), vv = clamp(v + dv, 0, 1), d = netEval(net, uu, vv).distanceToSquared(q); if (d < bd) { bd = d; u = uu; v = vv; moved = true; } }
+      if (!moved) st /= 2; }
+    dev = Math.max(dev, Math.sqrt(bd)); } }
+  return { wires, mesh, dev };
+}
+function sweepDialog(nRails, rails, profs) {
+  return new Promise(resolve => {
+    const o = SWO, multi = profs.length > 1, closedP = profs.every(p => p.closed), el = document.createElement('div'); el.id = 'sweepdlg';
+    el.innerHTML = `<div class="sd-h">Sweep ${nRails > 1 ? nRails + ' Rails' : ''} Options</div>
+      <div class="sd-g ${multi ? '' : 'dis'}"><b>Shape blending</b><label><input type=radio name=sdb value=local> Local <small>(sections keep their shape longer)</small></label><label><input type=radio name=sdb value=global> Global <small>(even, linear change)</small></label></div>
+      ${nRails === 2 ? '<div class="sd-g"><label><input type=checkbox id=sd-mh> Maintain height <small>(scale width only)</small></label></div>' : ''}
+      <div class="sd-g"><b>Cross sections</b><label><input type=radio name=sds value=keep> Do not change</label>
+        <label><input type=radio name=sds value=rebuild> Rebuild with <input type=number id=sd-n min=4 max=60 step=1 style="width:52px"> control points</label>
+        <label><input type=radio name=sds value=refit> Refit within <input type=number id=sd-tol min=0.0001 step=0.001 style="width:70px"></label></div>
+      <div class="sd-g"><b>Smoothness along rails</b><input type=range id=sd-st min=0 max=96 step=1><div class="sd-r"><span id=sd-stv></span></div><small>Fewer sections = smoother curvature, rails followed less tightly.</small></div>
+      ${closedP ? '<div class="sd-g"><label><input type=checkbox id=sd-solid> Cap ends (solid)</label></div>' : ''}
+      <div class="sd-info" id=sd-info></div>
+      <div class="sd-b"><button id=sd-ok class=pri>OK</button><button id=sd-cancel>Cancel</button></div>`;
+    $('vpwrap').appendChild(el);
+    const q = s => el.querySelector(s), set = () => {
+      el.querySelectorAll('input[name=sdb]').forEach(r => r.checked = r.value === o.blend); el.querySelectorAll('input[name=sds]').forEach(r => r.checked = r.value === o.sec);
+      q('#sd-n').value = o.N; q('#sd-tol').value = o.tol; q('#sd-st').value = o.stations; q('#sd-stv').textContent = o.stations ? `${o.stations} sections` : 'Auto (follows the rails exactly)';
+      if (q('#sd-mh')) q('#sd-mh').checked = o.maintainH; if (q('#sd-solid')) q('#sd-solid').checked = o.solid; };
+    let timer = 0; const update = () => { set(); clearTimeout(timer); timer = setTimeout(() => {
+      try { const secs = sweepSections(rails, profs, o), net = sweepNet(secs, secs.v), pv = sweepPreview(net, rails);
+        drawPreview(pv.wires, pv.mesh); q('#sd-info').innerHTML = `${secs.length} sections · surface ${net.poles.length}×${net.poles[0].length} control points<br>Max distance from rails ≈ ${fmt(pv.dev, 4)}`; }
+      catch (e) { clearPreview(); redraw(); q('#sd-info').textContent = e.message; } }, 30); };
+    el.addEventListener('input', e => { const t = e.target;
+      if (t.name === 'sdb') o.blend = t.value; else if (t.name === 'sds') o.sec = t.value; else if (t.id === 'sd-n') { o.N = clamp(Math.round(+t.value || 8), 4, 60); o.sec = 'rebuild'; } else if (t.id === 'sd-tol') { o.tol = Math.max(1e-4, +t.value || .01); o.sec = 'refit'; }
+      else if (t.id === 'sd-st') o.stations = +t.value < 4 ? 0 : +t.value; else if (t.id === 'sd-mh') o.maintainH = t.checked; else if (t.id === 'sd-solid') o.solid = t.checked; update(); });
+    el.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); q('#sd-ok').click(); } else if (e.key === 'Escape') { e.preventDefault(); q('#sd-cancel').click(); } e.stopPropagation(); });
+    { const h = q('.sd-h'); h.onpointerdown = e => { const r0 = el.getBoundingClientRect(), p0 = el.parentElement.getBoundingClientRect(), dx = e.clientX - r0.left, dy = e.clientY - r0.top; h.setPointerCapture(e.pointerId);
+        h.onpointermove = m => { el.style.left = clamp(m.clientX - dx - p0.left, 0, p0.width - 60) + 'px'; el.style.top = clamp(m.clientY - dy - p0.top, 0, p0.height - 30) + 'px'; el.style.right = 'auto'; };
+        h.onpointerup = () => { h.onpointermove = null; }; e.stopPropagation(); }; }
+    el.addEventListener('pointerdown', e => e.stopPropagation()); el.addEventListener('wheel', e => e.stopPropagation());
+    const done = ok => { clearTimeout(timer); el.remove(); resolve(ok); };
+    q('#sd-ok').onclick = () => { done(true); if (S.req) finishReq(true); }; q('#sd-cancel').onclick = () => { done(false); if (S.req) cancelReq(); };
+    update();
+    request({ type: 'number', prompt: 'Adjust the sweep in the options panel (preview shown). Enter = OK, Esc = Cancel', def: true }).then(() => done(true), () => done(false));
+  });
+}
+async function buildSweep(rails, profs, nRails) {
+  const ok = await sweepDialog(nRails, rails, profs); if (!ok) throw CANCEL;
+  await busy(); let secs; try { secs = sweepSections(rails, profs, SWO); } catch (e) { if (e.user) { log(e.message); return; } throw e; }
+  const cap = SWO.solid && profs.every(p => p.closed), sub = `Sweep (${nRails} rails)`;
+  commitAdd(await solid(() => occNetSurface(sweepNet(secs, secs.v), cap, sub), () => { const m = meshLoft(secs); m.sub = sub; return m; }), `${sub} created — ${secs.length} sections${SWO.sec !== 'keep' ? ', cross sections ' + (SWO.sec === 'rebuild' ? `rebuilt (${SWO.N} pts)` : `refit (${SWO.tol})`) : ''}${SWO.stations ? `, ${SWO.stations} sections along rails` : ''}.`);
 }
 async function sweepN(nRails) {
   const rails = []; let ex = new Set();
@@ -2803,27 +2983,19 @@ async function sweepN(nRails) {
   }
   const profs = await getObjects('Select cross section curves (each must touch every rail)', o => isCurve(o) && !ex.has(o.id), { noPre: true });
   profs.forEach(o => S.hl.add(o.id)); S.sel.clear();
-  for (;;) {
-    const opts = [`Solid=${sweepClosed ? 'Yes' : 'No'}`]; if (nRails === 2) opts.push(`MaintainHeight=${sweepMaintainH ? 'Yes' : 'No'}`);
-    const r = await request({ type: 'number', prompt: 'Press Enter to create the sweep', options: opts, def: true });
-    if (r && r.option) { if (r.option === 'Solid') sweepClosed = !sweepClosed; else sweepMaintainH = !sweepMaintainH; continue; } break;
-  }
-  await busy(); let secs;
-  try { secs = multiSweep(rails, profs, { maintainHeight: sweepMaintainH }); } catch (e) { if (e.user) { log(e.message); return; } throw e; }
-  const cap = sweepClosed && profs.every(p => p.closed);
-  commitAdd(await solid(() => { const b = occLoft(secs, cap); b.sub = `Sweep (${nRails} rails)`; return b; }, () => { const m = meshLoft(secs); m.sub = `Sweep (${nRails} rails)`; return m; }), `Sweep along ${nRails} rails created (${secs.length} sections).`);
+  try { sweepSections(rails, profs, SWO); } catch (e) { if (e.user) { log('ⓘ ' + e.message); return; } throw e; }
+  await buildSweep(rails, profs, nRails);
 }
-def('Sweep2', 'sweep2', '레일 2개를 따라 단면 커브를 스윕합니다(단면 끝점이 두 레일에 닿아야 함). 여러 단면이면 사이를 부드럽게 변형. MaintainHeight 옵션.', () => sweepN(2));
-def('Sweep3', 'sweep3', '레일 3개를 따라 단면 커브를 스윕합니다. 단면이 세 레일 모두에 닿아야 하며, 세 레일 간격에 맞춰 단면이 늘어나고 기울어집니다.', () => sweepN(3));
-def('Sweep', 'sweep', '레일 1~3개를 선택해 스윕합니다. 레일을 1~3개 고르고 Enter → 단면 커브 선택.', async () => {
+def('Sweep2', 'sweep2', '레일 2개를 따라 단면 커브를 스윕합니다(단면 끝점이 두 레일에 닿아야 함). 옵션 창에서 미리보기를 보며 Shape blending(Local/Global)·Maintain height·단면 Rebuild/Refit·레일 방향 부드러움을 조정합니다.', () => sweepN(2));
+def('Sweep3', 'sweep3', '레일 3개를 따라 단면 커브를 스윕합니다. 단면이 세 레일 모두에 닿아야 하며, 세 레일 간격에 맞춰 단면이 늘어나고 기울어집니다. 옵션 창에서 미리보기를 보며 형태를 조정합니다.', () => sweepN(3));
+def('Sweep', 'sweep', '레일 1~3개를 선택해 스윕합니다. 레일을 1~3개 고르고 Enter → 단면 커브 선택. 레일 2~3개는 옵션 창에서 미리보기를 보며 곡률·형태를 조정합니다.', async () => {
   const rails = await getObjects('Select 1–3 rail curves (in order), then Enter', isCurve, { noPre: true });
   if (rails.length > 3) { log('Select at most 3 rails.'); return; }
   rails.forEach(o => S.hl.add(o.id)); S.sel.clear(); const ex = new Set(rails.map(o => o.id));
-  const profs = await getObjects('Select cross section curves', o => isCurve(o) && !ex.has(o.id), { noPre: true }); S.sel.clear();
+  const profs = await getObjects('Select cross section curves', o => isCurve(o) && !ex.has(o.id), { noPre: true }); S.sel.clear(); profs.forEach(o => S.hl.add(o.id));
   if (rails.length === 1) { await needFull('Sweep (1 rail)'); await busy(); commitAdd(occTry('Sweep', () => occSweep1(rails[0], profs, true)), 'Sweep created.'); return; }
-  await busy(); let secs; try { secs = multiSweep(rails, profs, { maintainHeight: sweepMaintainH }); } catch (e) { if (e.user) { log(e.message); return; } throw e; }
-  const cap = sweepClosed && profs.every(p => p.closed);
-  commitAdd(await solid(() => { const b = occLoft(secs, cap); b.sub = `Sweep (${rails.length} rails)`; return b; }, () => meshLoft(secs)), `Sweep along ${rails.length} rails created.`);
+  try { sweepSections(rails, profs, SWO); } catch (e) { if (e.user) { log('ⓘ ' + e.message); return; } throw e; }
+  await buildSweep(rails, profs, rails.length);
 });
 function meshWeldClose(objs) {   // lite: join meshes and check that every edge is shared (closed)
   const pos = []; objs.forEach(o => pos.push(...o.pos)); const key = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`, cnt = new Map();
@@ -3067,17 +3239,21 @@ def('Trim', 'trim', '절단 객체(커브·서피스)로 커브나 서피스의 
       outs.forEach(c => { const nn = addObj(keepProps(o, c), o.layer); if (wasCut) { cut.add(nn.id); S.hl.add(nn.id); } }); sync(); updateUI(); n++;
     } else {
       await needFull('Trim (surfaces)'); await busy();
+      const sz = shapeSize(shapeOf(o)).size, extTools = () => tools.map(t => extendedCutter(t, sz * 2) || t);
       if (o.solid) {   // closed solid: cut it into closed pieces — the cutting surface becomes the new face (stays a solid)
-        const pcs = occTry('Trim', () => occSplitSolid(o, tools, vdir()));
+        let pcs = occTry('Trim', () => occSplitSolid(o, tools, vdir()));
+        if (!pcs && tools.some(t => t.type === 'brep')) { pcs = occTry('Trim', () => occSplitSolid(o, extTools(), vdir())); if (pcs) log('ⓘ The cutting surface stopped short of the solid\'s edge — it was extended along its own shape to cut through.'); }
         if (pcs) {
-          const kill = nearestRegion(pcs.map(x => [x]), p), keep = pcs.filter((_, i) => i !== kill); checkpoint();
+          const kill = nearestRegion(pcs.map(x => [x]), p), keep = occFuseSolids(pcs.filter((_, i) => i !== kill)); checkpoint();
           const wasCut = cut.has(o.id); const outs = keep.map(x => keepProps(o, mkBrep(x, { sub: o.sub })));
           replaceObj(o, outs[0]); for (const x of outs.slice(1)) { const nn = addObj(x, o.layer); if (wasCut) { cut.add(nn.id); S.hl.add(nn.id); } }
           if (!wasCut) S.hl.delete(o.id); sync(); updateUI(); n++; continue;
         }
         log('ⓘ The cutting object does not pass completely through the solid — trimming its skin instead (result is open).');
       }
-      const regions = occTry('Trim', () => occSplitRegions(o, tools, vdir())); if (!regions) { log('Cutting objects do not intersect this surface.'); continue; }
+      let regions = occTry('Trim', () => occSplitRegions(o, tools, vdir()));
+      if (!regions && tools.some(t => t.type === 'brep')) { regions = occTry('Trim', () => occSplitRegions(o, extTools(), vdir())); if (regions) log('ⓘ The cutting surface stopped short of this surface\'s edge — it was extended along its own shape to cut through.'); }
+      if (!regions) { log(tools.some(t => t.type === 'brep') ? 'ⓘ The cutting objects do not cut all the way across this surface (they end inside it or do not touch it). Extend or move the cutter so it passes completely through.' : 'Cutting objects do not intersect this surface.'); continue; }
       const kill = nearestRegion(regions, p), keep = regions.filter((_, i) => i !== kill).flat(); if (!keep.length) continue;
       const nb = keepProps(o, mkBrep(sewFaces(keep, 1e-4), { sub: o.sub })); checkpoint(); replaceObj(o, nb); if (!cut.has(o.id)) S.hl.delete(o.id); sync(); updateUI(); n++;
     }
@@ -3401,7 +3577,6 @@ const TABS = {
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
 const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
-const DOCK = ['Undo', '_orbit', '_pan', 'Polyline', 'Curve', 'Circle', 'Box', 'Extrude', 'FilletEdge', 'Trim', 'SubDBox', 'Move', 'Delete', '_panel', '_esc', '_enter'];
 let curTab = 'Standard';
 const btn = n => n === '|' ? '<i class="sep"></i>' : n === '_sel' ? `<button class="tb" data-c="_sel" title="Select (Esc)">${ICON('select')}</button>` : `<button class="tb" data-c="${n}" title="${n} — ${CMD[n].ko}">${ICON(CMD[n].ic)}</button>`;
 function buildChrome() {
@@ -3411,7 +3586,6 @@ function buildChrome() {
   $('tbtabs').querySelectorAll('.tab').forEach(el => el.onclick = () => { curTab = el.dataset.t; buildChrome(); });
   $('toolbar').innerHTML = TABS[curTab].map(btn).join('');
   $('sidebar').innerHTML = SIDEBAR.map(btn).join('');
-  $('mdock').innerHTML = DOCK.map(n => n === '_orbit' ? `<button class="tb nav" data-nav="orbit">${ICON('orbit')}<b>Orbit</b></button>` : n === '_pan' ? `<button class="tb nav" data-nav="pan">${ICON('pan')}<b>Pan</b></button>` : n === '_panel' ? `<button class="tb" data-x="panel">${ICON('props')}<b>Panel</b></button>` : n === '_esc' ? `<button class="tb" data-x="esc">${ICON('esc')}<b>Esc</b></button>` : n === '_enter' ? `<button class="tb" data-x="enter">${ICON('enter')}<b>Enter</b></button>` : `<button class="tb" data-c="${n}">${ICON(CMD[n].ic)}<b>${n}</b></button>`).join('');
   document.querySelectorAll('button.tb[data-c]').forEach(b => b.onclick = () => { const c = b.dataset.c; if (c === '_sel') { escape(); return; } runCommand(c); });
   document.querySelectorAll('button.tb[data-nav]').forEach(b => b.onclick = () => { S.nav = S.nav === b.dataset.nav ? 'select' : b.dataset.nav; updateUI(); });
   document.querySelectorAll('button.tb[data-x]').forEach(b => b.onclick = () => { const x = b.dataset.x; if (x === 'esc') escape(); else if (x === 'enter') rightClick(); else document.body.classList.toggle('panel-open'); });
@@ -3711,7 +3885,7 @@ function applyUi(u) {
     if (u.split) Object.assign(split, u.split); if (u.osnap) Object.assign(S.osnap, u.osnap);
     for (const k of ['osnapOff', 'gridSnap', 'ortho', 'planar', 'gumball', 'subdFlat']) if (typeof u[k] === 'boolean') S[k] = u[k];
     if (u.grid) Object.assign(S.grid, u.grid); if (u.rs) Object.assign(RS, u.rs);
-    if (innerWidth > 820) { S.maxView = u.maxView ?? null; if (Number.isInteger(u.active)) S.active = u.active; }
+    S.maxView = u.maxView ?? null; if (Number.isInteger(u.active)) S.active = u.active;
     if (u.theme && u.theme !== S.theme) setTheme(u.theme); else buildGrids();
     applyEnvironment(); layoutViews(); views.forEach(v => applyMode(v));
   } catch (e) { console.warn('view restore', e); }
@@ -3792,7 +3966,6 @@ let restored = false, restoredUi = false;
 loadKernel().catch(() => log('ⓘ NURBS kernel is not available on this host — Lite mode: curves, SubD, meshes, booleans and materials all work; FilletEdge/Shell/STEP need the standalone file.'));
 views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0))));
 S.undo = []; S.redo = [];
-if (innerWidth <= 820) { S.maxView = 1; S.active = 1; layoutViews(); }
 updateUI(); loop();
 const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
 (async () => {
@@ -3808,7 +3981,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, renderer, serialize, deserialize, VIS };
+window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
