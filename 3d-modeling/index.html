@@ -652,7 +652,12 @@ function brepTess(o) {
     for (const v of explore(sh, 'TopAbs_VERTEX')) { const p = p2V(OC.BRep_Tool.Pnt(OC.TopoDS.Vertex(v))), k = [p.x, p.y, p.z].map(x => Math.round(x * 1e4)).join(); if (!seen.has(k)) { seen.add(k); sn.End.push(p); } }
     for (const e of uniqueEdges(o)) { if (OC.BRep_Tool.Degenerated(e)) continue; const ad = new OC.BRepAdaptor_Curve(e), f = ad.FirstParameter(), l = ad.LastParameter(); sn.Mid.push(p2V(ad.Value((f + l) / 2)));
       if (String(ad.GetType()).includes('Circle')) { const C = ad.Circle(), c = p2V(C.Location()); if (!sn.Cen.some(q => q.distanceTo(c) < 1e-6)) sn.Cen.push(c); const X = p2V(C.XAxis().Direction()), Y = p2V(C.YAxis().Direction()), r = C.Radius(); if (Math.abs(l - f - Math.PI * 2) < 1e-6) for (const d of [X, Y, X.clone().negate(), Y.clone().negate()]) sn.Quad.push(c.clone().addScaledVector(d, r)); } }
-    return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), tf, isos, edges, snaps: sn, min: S.min, max: S.max };
+    // tight bounding box from the tessellation + edges (Bnd_Box from control points can be much larger for NURBS)
+    const mn = V(Infinity, Infinity, Infinity), mx = V(-Infinity, -Infinity, -Infinity), q = V();
+    for (let i = 0; i < pos.length; i += 3) { q.set(pos[i], pos[i + 1], pos[i + 2]); mn.min(q); mx.max(q); }
+    for (const e of edges) for (const p of e.pts) { mn.min(p); mx.max(p); }
+    const ok = mn.x <= mx.x;
+    return { pos: new Float32Array(pos), nrm: new Float32Array(nrm), tf, isos, edges, snaps: sn, min: ok ? mn : S.min, max: ok ? mx : S.max };
   });
 }
 function brepProps(o) {
@@ -716,6 +721,74 @@ function occFillet(o, edgeIdx, r, chamfer) {
   mk.Build(oP()); if (!mk.IsDone()) throw new Error((chamfer ? 'Chamfer' : 'Fillet') + ' failed — radius too large for the selected edges?');
   return mkBrep(mk.Shape(), { sub: o.sub });
 }
+/* ---- variable fillet / chamfer: handles = [{p: 3D point on the edge, r}] ---- */
+function edgeFrac(E, p) {   // relative parameter (0..1) of the closest point on an edge
+  const ad = new OC.BRepAdaptor_Curve(E), f = ad.FirstParameter(), l = ad.LastParameter(), at = t => p2V(ad.Value(t)).distanceTo(p);
+  let bt = f, bd = Infinity; for (let k = 0; k <= 200; k++) { const t = f + (l - f) * k / 200, d = at(t); if (d < bd) { bd = d; bt = t; } }
+  let a = Math.max(f, bt - (l - f) / 200), b = Math.min(l, bt + (l - f) / 200); for (let k = 0; k < 40; k++) { const m1 = a + (b - a) * .382, m2 = a + (b - a) * .618; if (at(m1) < at(m2)) b = m2; else a = m1; }
+  return clamp(((a + b) / 2 - f) / (l - f), 0, 1);
+}
+function handleLaw(hs) {   // sorted [{u, r}] → smooth value at u (flat at each handle, smoothstep between)
+  return u => { if (u <= hs[0].u) return hs[0].r; for (let i = 0; i < hs.length - 1; i++) if (u <= hs[i + 1].u) { const t = (u - hs[i].u) / ((hs[i + 1].u - hs[i].u) || 1), s = t * t * (3 - 2 * t); return hs[i].r + (hs[i + 1].r - hs[i].r) * s; } return hs.at(-1).r; };
+}
+function occVarFillet(o, specs) {
+  const sh = shapeOf(o), E = uniqueEdges(o), mk = new OC.BRepFilletAPI_MakeFillet(sh, OC.ChFi3d_FilletShape.ChFi3d_Rational);
+  specs.forEach(s => mk.Add(Math.max(...s.h.map(h => h.r)), E[s.i]));
+  specs.forEach((s, k) => {
+    const hs = s.h.map(h => ({ u: edgeFrac(E[s.i], h.p), r: h.r })).sort((a, b) => a.u - b.u), law = handleLaw(hs);
+    // dense (u, r) samples so the kernel's interpolation follows the handle law; spine runs along the edge's own orientation
+    const U = []; for (let j = 0; j <= 16; j++) U.push(j / 16); for (const h of hs) U.push(h.u); const us = [...new Set(U.map(u => +u.toFixed(6)))].sort((a, b) => a - b);
+    const arr = new OC.NCollection_Array1_gp_Pnt2d(1, us.length); us.forEach((u, j) => arr.SetValue(j + 1, new OC.gp_Pnt2d(u, law(u))));
+    mk.SetRadius(arr, k + 1, 1);
+  });
+  mk.Build(oP()); if (!mk.IsDone()) throw new Error('Variable fillet failed — a radius is too large for the neighbouring faces?');
+  return mkBrep(mk.Shape(), { sub: o.sub });
+}
+function edgeFaces(o, E) { return faceList(o).map((F, i) => ({ F, i })).filter(x => explore(x.F, 'TopAbs_EDGE').some(e => e.IsSame(E))); }
+function faceNormalNear(o, fi, P) {   // outward normal of face fi near P, from the display tessellation
+  const t = brepTess(o), pos = t.pos, nrm = t.nrm; let best = null, bd = Infinity;
+  t.tf.forEach((f, k) => { if (f !== fi) return; const j = k * 9, c = V((pos[j] + pos[j + 3] + pos[j + 6]) / 3, (pos[j + 1] + pos[j + 4] + pos[j + 7]) / 3, (pos[j + 2] + pos[j + 5] + pos[j + 8]) / 3), d = c.distanceTo(P); if (d < bd) { bd = d; best = j; } });
+  if (best === null) return null; const a = V(pos[best], pos[best + 1], pos[best + 2]), b = V(pos[best + 3], pos[best + 4], pos[best + 5]), c = V(pos[best + 6], pos[best + 7], pos[best + 8]);
+  const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(), n2 = V(nrm[best], nrm[best + 1], nrm[best + 2]); return n.dot(n2) < 0 ? n.negate() : n;
+}
+function nearestOnShape(sh, p) { const d = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(p)).Vertex(), sh); return d.NbSolution() ? p2V(d.PointOnShape2(1)) : p; }
+function occVarChamfer(o, specs) {
+  let res = shapeOf(o); const E = uniqueEdges(o), Z = shapeSize(res).size;
+  const wedges = [];
+  for (const s of specs) {
+    const Ed = E[s.i], fs = edgeFaces(o, Ed); if (fs.length !== 2) throw Object.assign(new Error('Variable chamfer needs an edge shared by two faces.'), { user: true });
+    const hs = s.h.map(h => ({ u: edgeFrac(Ed, h.p), r: h.r })).sort((a, b) => a.u - b.u), law = handleLaw(hs), dmax = Math.max(...hs.map(h => h.r));
+    const ad = new OC.BRepAdaptor_Curve(Ed), f0 = ad.FirstParameter(), l0 = ad.LastParameter();
+    const closedE = p2V(ad.Value(f0)).distanceTo(p2V(ad.Value(l0))) < 1e-7 * (1 + Z);
+    const wrap = u => closedE ? ((u % 1) + 1) % 1 : clamp(u, 0, 1), at = u => p2V(ad.Value(f0 + (l0 - f0) * wrap(u)));
+    const tan = u => { const a = at(u - 1e-4), b = at(u + 1e-4); return b.sub(a).normalize(); }, len = polyLen(Array.from({ length: 65 }, (_, k) => at(k / 64)));
+    const ext = Math.min(.2, (dmax * 1.5 + Z * 1e-3) / (len || 1));
+    const ranges = closedE ? [[-ext, .5 + ext], [.5 - ext, 1 + ext]] : [[-ext, 1 + ext]];
+    for (const [ua, ub] of ranges) {
+      const N = closedE ? 24 : 32, secs = [];
+      for (let k = 0; k <= N; k++) {
+        const u = ua + (ub - ua) * k / N, uc = wrap(u), outside = !closedE && (u < 0 || u > 1);
+        const T = tan(uc), base = at(uc), P = outside ? base.clone().addScaledVector(T, (u - uc) * len) : base, d = law(uc);
+        const n1 = faceNormalNear(o, fs[0].i, base), n2 = faceNormalNear(o, fs[1].i, base); if (!n1 || !n2) throw new Error('Could not evaluate the faces at the edge');
+        let d1 = n1.clone().cross(T).normalize(); if (d1.dot(n2) > 0) d1.negate(); let d2 = n2.clone().cross(T).normalize(); if (d2.dot(n1) > 0) d2.negate();
+        if (n1.dot(d2) > 1e-6 || n2.dot(d1) > 1e-6) throw Object.assign(new Error('Variable chamfer works on convex (outside) edges only.'), { user: true });
+        let p1 = nearestOnShape(fs[0].F, base.clone().addScaledVector(d1, d)), p2 = nearestOnShape(fs[1].F, base.clone().addScaledVector(d2, d));
+        if (outside) { p1.addScaledVector(T, (u - uc) * len); p2.addScaledVector(T, (u - uc) * len); }
+        const Q = P.clone().addScaledVector(n1.clone().add(n2).normalize(), dmax * 2 + Z * 1e-3);
+        const tri = [p1, Q, p2]; secs.push(wireFromEdges(tri.map((a, j) => new OC.BRepBuilderAPI_MakeEdge(gP(a), gP(tri[(j + 1) % 3])).Edge())));
+      }
+      const ts = new OC.BRepOffsetAPI_ThruSections(true, false, 1e-6); secs.forEach(w => ts.AddWire(w)); ts.CheckCompatibility(false); ts.Build(oP()); wedges.push(ts.Shape());
+    }
+  }
+  // cut the overlapping wedge halves away from a copy of the result, keep whichever gives fewer faces
+  const cutAll = ws => { let r = shapeOf(o); for (const w of ws) r = new OC.BRepAlgoAPI_Cut(r, w, oP()).Shape(); const u = new OC.ShapeUpgrade_UnifySameDomain(r, true, true, false); u.Build(); return u.Shape(); };
+  res = cutAll(wedges);
+  if (wedges.length > 1) { try { let fz = wedges[0]; for (const w of wedges.slice(1)) fz = new OC.BRepAlgoAPI_Fuse(fz, w, oP()).Shape(); const r2 = cutAll([fz]); const vol = x => { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(x, g, true, false, false); return Math.abs(g.Mass()); }; if (explore(r2, 'TopAbs_SOLID').length && explore(r2, 'TopAbs_FACE').length < explore(res, 'TopAbs_FACE').length && Math.abs(vol(r2) - vol(res)) < 1e-4 * vol(res)) res = r2; } catch (e) { } }
+  const sol = explore(res, 'TopAbs_SOLID'); if (!sol.length) throw new Error('Variable chamfer failed');
+  const out = mkBrep(sol.length === 1 ? sol[0] : res, { sub: o.sub }), v0 = brepProps(o).vol, v1 = brepProps(out).vol;
+  if (!(v1 > v0 * 0.2 && v1 < v0)) throw Object.assign(new Error('Variable chamfer failed — distances too large for the neighbouring faces?'), { user: true });
+  return out;
+}
 function occShell(o, faceIdx, th) {
   const F = faceList(o), ts = new OC.BRepOffsetAPI_MakeThickSolid();
   ts.MakeThickSolidByJoin(shapeOf(o), oList(faceIdx.map(i => F[i])), -Math.abs(th), 1e-3, OC.BRepOffset_Mode.BRepOffset_Skin, false, false, OC.GeomAbs_JoinType.GeomAbs_Arc, false, oP());
@@ -734,6 +807,19 @@ function sewFaces(faces, tolerance = 1e-4) {
   return sh;
 }
 function occJoin(objs) { const faces = []; objs.forEach(o => faces.push(...faceList(o))); return mkBrep(sewFaces(faces, 1e-3), { sub: 'Polysurface' }); }
+/* sew surfaces into one closed solid; tolerance grows until it closes (gaps from imported/rough geometry) */
+function occMakeSolid(objs) {
+  const faces = []; objs.forEach(o => faces.push(...faceList(o))); const Z = shapeSize(compound(faces)).size; let last = null;
+  for (const tol of [1e-4, 1e-3, Z * 1e-4, Z * 1e-3]) {
+    const sw = new OC.BRepBuilderAPI_Sewing(tol, true, true, true, false); faces.forEach(f => sw.Add(f)); sw.Perform(oP()); let sh = sw.SewedShape();
+    const shells = explore(sh, 'TopAbs_SHELL'); last = { sh, tol };
+    if (shells.length === 1 && OC.BRep_Tool.IsClosed(shells[0])) {
+      const s = new OC.BRepBuilderAPI_MakeSolid(OC.TopoDS.Shell(shells[0])).Solid(); OC.BRepLib.OrientClosedSolid(s);
+      return { brep: mkBrep(s, { sub: 'Closed polysurface' }), tol };
+    }
+  }
+  const b = mkBrep(last.sh, { sub: 'Polysurface' }); return { brep: b, open: freeEdges(b).length };
+}
 function occExplode(o) { return faceList(o).map(f => mkBrep(f, { sub: 'Surface' })); }
 function freeEdges(o) {
   const F = faceList(o), list = []; for (const f of F) for (const e of explore(f, 'TopAbs_EDGE')) { const E = OC.TopoDS.Edge(e); if (OC.BRep_Tool.Degenerated(E)) continue; const hit = list.find(x => x.e.IsSame(E)); if (hit) hit.c++; else list.push({ e: E, c: 1 }); }
@@ -1613,6 +1699,12 @@ function findSnap(v, x, y, exclude) {
 function cursorPoint(v, x, y, req, shift) {
   const P = cplane(v), ray = rayAt(v, x, y), base = req && req.base;
   const sn = req && req.noSnap ? null : findSnap(v, x, y, req && req.exclude);
+  if (req && req.onPolys) {   // point constrained to lie on given 3D polylines (e.g. a picked edge)
+    const onIt = q => req.onPolys.some(L => { for (let i = 0; i < L.length - 1; i++) { const a = L[i], d = L[i + 1].clone().sub(a), t = clamp(q.clone().sub(a).dot(d) / (d.lengthSq() || 1), 0, 1); if (a.clone().addScaledVector(d, t).distanceTo(q) < 1e-6 * (1 + a.length())) return true; } return false; });
+    if (sn && onIt(sn.p)) return { p: sn.p, snap: sn.k };
+    let best = null; for (const L of req.onPolys) for (let i = 0; i < L.length - 1; i++) { const a = project(v, L[i]), b = project(v, L[i + 1]); const q = segDist(x, y, a, b); if (!best || q.d < best.d) best = { d: q.d, p: L[i].clone().lerp(L[i + 1], q.t) }; }
+    return { p: best ? best.p : V(), snap: null };
+  }
   if (req && req.axis) {
     const { o, d } = req.axis; let t;
     if (sn) t = sn.p.clone().sub(o).dot(d);
@@ -2636,6 +2728,109 @@ def('Sweep1', 'sweep', '레일 커브 하나를 따라 단면 커브를 스윕�
   const profs = await getObjects('Select cross section curves', o => isCurve(o) && o.id !== rail.id, { noPre: true });
   await needFull('Sweep1'); await busy(); commitAdd(occTry('Sweep', () => occSweep1(rail, profs, true)), 'Sweep created.');
 });
+/* ---- multi-rail sweep (2 or 3 rails), Rhino Sweep2-style ----
+   Each station along the rails gets a copy of the cross-section mapped by an affine frame:
+   2 rails: chord rail1→rail2 + sweep direction (uniform scale with the chord, or MaintainHeight);
+   3 rails: the triangle of the three rail points (the section is stretched to touch all three rails).
+   Section copies are exact (control points transformed; NURBS are affine-invariant) and lofted. */
+let sweepMaintainH = false, sweepClosed = false;
+function polyParamOf(P, p) { let best = { d: Infinity, f: 0 }, acc = 0; const L = polyLen(P) || 1;
+  for (let i = 0; i < P.length - 1; i++) { const a = P[i], v = P[i + 1].clone().sub(a), l = v.length(), t = clamp(p.clone().sub(a).dot(v) / (l * l || 1), 0, 1), q = a.clone().addScaledVector(v, t), d = q.distanceTo(p); if (d < best.d) best = { d, f: (acc + t * l) / L, q }; acc += l; }
+  return best; }
+function closestBetween(A, B) { let best = { d: Infinity }; for (const a of A) { const r = polyParamOf(B, a); if (r.d < best.d) best = { d: r.d, pa: a, pb: r.q }; } return best; }
+function sweepFrame(R, n, d) {   // R: rail points at the station; d: sweep direction
+  const A = R[0], e1 = R[1].clone().sub(A);
+  if (n === 3) { const e2 = R[2].clone().sub(A), c = e1.clone().cross(e2); if (c.length() > 1e-9 * (e1.lengthSq() + e2.lengthSq())) return [e1, e2, c.clone().normalize().multiplyScalar(Math.sqrt(c.length()))]; }
+  const L = e1.length(), u = e1.clone().divideScalar(L || 1); let w = d.clone().addScaledVector(u, -d.dot(u)); if (w.length() < 1e-9) w = Math.abs(u.z) < .9 ? V(0, 0, 1).cross(u) : V(1, 0, 0).cross(u); w.normalize();
+  const v = w.clone().cross(u); return [e1, v.multiplyScalar(L), w.multiplyScalar(L)];
+}
+function frameMatrix(E) { return new THREE.Matrix4().makeBasis(E[0], E[1], E[2]); }
+function mapCurve(prof, M, N) {   // exact for native curves (poly / NURBS incl. rational arcs); sampled otherwise
+  if (prof.type === 'curve' && (prof.kind === 'poly' || prof.kind === 'nurbs')) { const n = xformObj(prof, M); delete n.id; return n; }   // keeps analytic circles/arcs exact
+  const P = resample(curvePts(prof), N || 48).map(q => q.applyMatrix4(M)); if (prof.closed) P.pop(); return interpCurve(P, !!prof.closed);
+}
+function multiSweep(rails, profs, opts = {}) {
+  const n = rails.length; let RP = rails.map(r => curvePts(r));
+  // orient rails like rail 1
+  for (let i = 1; i < n; i++) { const a = RP[0], b = RP[i]; if (a[0].distanceTo(b[0]) + a.at(-1).distanceTo(b.at(-1)) > a[0].distanceTo(b.at(-1)) + a.at(-1).distanceTo(b[0]) + 1e-9) RP[i] = b.slice().reverse(); }
+  const closedRails = rails.every(r => r.closed);
+  const railAt = (i, f) => pointAtLen(RP[i], f), dirAt = f => { const d = V(); for (let i = 0; i < n; i++) { const a = railAt(i, Math.max(0, f - .002)), b = railAt(i, Math.min(1, f + .002)); d.add(b.sub(a).normalize()); } return d.normalize(); };
+  // each profile: where it touches every rail, its parameter and its reference frame
+  const P = profs.map(pr => {
+    const C = curvePts(pr), hits = RP.map(R => { const c = closestBetween(C, R); const f = polyParamOf(R, c.pb).f; return { d: c.d, p: c.pa, f }; });
+    const size = polyLen(C) + 1e-9; if (hits.some(h => h.d > Math.max(1e-3, size * 0.02))) throw Object.assign(new Error('Each cross-section curve must touch every rail (snap its ends/points to the rails).'), { user: true });
+    const f = hits[0].f, E0 = sweepFrame(hits.map(h => h.p), n, dirAt(f)); const M0i = frameMatrix(E0).invert();
+    return { pr, f, A0: hits[0].p, M0i, L0: hits[0].p.distanceTo(hits[1].p) };
+  }).sort((a, b) => a.f - b.f);
+  const span = P.length > 1 ? [P[0].f, P.at(-1).f] : [0, 1], segs = Math.max(...RP.map(R => R.length)), N = clamp(segs, 16, 48);
+  const fs = []; if (P.length > 1) { for (let k = 0; k < P.length - 1; k++) { const m = Math.max(2, Math.round(N * (P[k + 1].f - P[k].f))); for (let j = 0; j < m; j++) fs.push(P[k].f + (P[k + 1].f - P[k].f) * j / m); } fs.push(P.at(-1).f); }
+  else for (let j = 0; j <= N; j++) fs.push(span[0] + (span[1] - span[0]) * j / N);
+  if (closedRails && P.length === 1) fs.pop();
+  const sections = fs.map(f => {
+    const R = RP.map((_, i) => railAt(i, f)), E = sweepFrame(R, n, dirAt(f));
+    if (n === 2 && opts.maintainHeight) { E[1].setLength(P[0].L0); E[2].setLength(P[0].L0); }
+    const at = q => { const M = frameMatrix(E).multiply(q.M0i); const T = new THREE.Matrix4().makeTranslation(R[0].x, R[0].y, R[0].z).multiply(M).multiply(new THREE.Matrix4().makeTranslation(-q.A0.x, -q.A0.y, -q.A0.z)); return T; };
+    let k = 0; while (k < P.length - 2 && f > P[k + 1].f) k++;
+    if (P.length === 1 || Math.abs(f - P[k].f) < 1e-9) return mapCurve(P[k].pr, at(P[k]));
+    if (Math.abs(f - P[k + 1].f) < 1e-9) return mapCurve(P[k + 1].pr, at(P[k + 1]));
+    const t = (f - P[k].f) / (P[k + 1].f - P[k].f), s = t * t * (3 - 2 * t), Nn = 48;   // blend two section shapes
+    const a = resample(curvePts(P[k].pr), Nn).map(q => q.applyMatrix4(at(P[k]))), b = resample(curvePts(P[k + 1].pr), Nn).map(q => q.applyMatrix4(at(P[k + 1])));
+    const Q = a.map((q, i) => q.lerp(b[i], s)); const cl = !!P[k].pr.closed; if (cl) Q.pop(); return interpCurve(Q, cl);
+  });
+  if (closedRails && P.length === 1) sections.push(sections[0]);
+  return sections;
+}
+async function sweepN(nRails) {
+  const rails = []; let ex = new Set();
+  for (let i = 0; i < nRails; i++) {
+    const r = await getObjects(`Select rail ${i + 1} of ${nRails}`, o => isCurve(o) && !ex.has(o.id), { one: true, noPre: true, clear: false });
+    rails.push(r[0]); ex.add(r[0].id); S.hl.add(r[0].id); S.sel.clear(); redraw();
+  }
+  const profs = await getObjects('Select cross section curves (each must touch every rail)', o => isCurve(o) && !ex.has(o.id), { noPre: true });
+  profs.forEach(o => S.hl.add(o.id)); S.sel.clear();
+  for (;;) {
+    const opts = [`Solid=${sweepClosed ? 'Yes' : 'No'}`]; if (nRails === 2) opts.push(`MaintainHeight=${sweepMaintainH ? 'Yes' : 'No'}`);
+    const r = await request({ type: 'number', prompt: 'Press Enter to create the sweep', options: opts, def: true });
+    if (r && r.option) { if (r.option === 'Solid') sweepClosed = !sweepClosed; else sweepMaintainH = !sweepMaintainH; continue; } break;
+  }
+  await busy(); let secs;
+  try { secs = multiSweep(rails, profs, { maintainHeight: sweepMaintainH }); } catch (e) { if (e.user) { log(e.message); return; } throw e; }
+  const cap = sweepClosed && profs.every(p => p.closed);
+  commitAdd(await solid(() => { const b = occLoft(secs, cap); b.sub = `Sweep (${nRails} rails)`; return b; }, () => { const m = meshLoft(secs); m.sub = `Sweep (${nRails} rails)`; return m; }), `Sweep along ${nRails} rails created (${secs.length} sections).`);
+}
+def('Sweep2', 'sweep2', '레일 2개를 따라 단면 커브를 스윕합니다(단면 끝점이 두 레일에 닿아야 함). 여러 단면이면 사이를 부드럽게 변형. MaintainHeight 옵션.', () => sweepN(2));
+def('Sweep3', 'sweep3', '레일 3개를 따라 단면 커브를 스윕합니다. 단면이 세 레일 모두에 닿아야 하며, 세 레일 간격에 맞춰 단면이 늘어나고 기울어집니다.', () => sweepN(3));
+def('Sweep', 'sweep', '레일 1~3개를 선택해 스윕합니다. 레일을 1~3개 고르고 Enter → 단면 커브 선택.', async () => {
+  const rails = await getObjects('Select 1–3 rail curves (in order), then Enter', isCurve, { noPre: true });
+  if (rails.length > 3) { log('Select at most 3 rails.'); return; }
+  rails.forEach(o => S.hl.add(o.id)); S.sel.clear(); const ex = new Set(rails.map(o => o.id));
+  const profs = await getObjects('Select cross section curves', o => isCurve(o) && !ex.has(o.id), { noPre: true }); S.sel.clear();
+  if (rails.length === 1) { await needFull('Sweep (1 rail)'); await busy(); commitAdd(occTry('Sweep', () => occSweep1(rails[0], profs, true)), 'Sweep created.'); return; }
+  await busy(); let secs; try { secs = multiSweep(rails, profs, { maintainHeight: sweepMaintainH }); } catch (e) { if (e.user) { log(e.message); return; } throw e; }
+  const cap = sweepClosed && profs.every(p => p.closed);
+  commitAdd(await solid(() => { const b = occLoft(secs, cap); b.sub = `Sweep (${rails.length} rails)`; return b; }, () => meshLoft(secs)), `Sweep along ${rails.length} rails created.`);
+});
+function meshWeldClose(objs) {   // lite: join meshes and check that every edge is shared (closed)
+  const pos = []; objs.forEach(o => pos.push(...o.pos)); const key = (i) => `${Math.round(pos[i] * 1e4)},${Math.round(pos[i + 1] * 1e4)},${Math.round(pos[i + 2] * 1e4)}`, cnt = new Map();
+  for (let i = 0; i < pos.length; i += 9) for (let e = 0; e < 3; e++) { const a = key(i + e * 3), b = key(i + ((e + 1) % 3) * 3); const k = a < b ? a + '|' + b : b + '|' + a; cnt.set(k, (cnt.get(k) || 0) + 1); }
+  const open = [...cnt.values()].filter(c => c === 1).length; const tris = []; for (let i = 0; i < pos.length; i += 9) tris.push([V(pos[i], pos[i + 1], pos[i + 2]), V(pos[i + 3], pos[i + 4], pos[i + 5]), V(pos[i + 6], pos[i + 7], pos[i + 8])]);
+  return { mesh: meshFromTris(tris, { closed: !open, sub: open ? 'Joined mesh' : 'Closed mesh' }), open };
+}
+def('MakeSolid', 'makesolid', '서로 맞닿아 닫힌 공간을 이루는 서피스들을 하나의 닫힌 솔리드로 변환합니다. 열린 곳이 있으면 열린 모서리 수를 알려 줍니다.', async () => {
+  const objs = await getObjects('Select surfaces that enclose a volume', o => (isBrep(o) && !o.solid) || (isMesh(o) && !o.closed) || (isBrep(o)), { min: 1 });
+  if (objs.length === 1 && isBrep(objs[0]) && objs[0].solid) { log('This object is already a closed solid.'); return; }
+  const breps = objs.filter(isBrep), meshes = objs.filter(isMesh);
+  if (breps.length && meshes.length) { log('Select either NURBS surfaces or meshes, not both.'); return; }
+  await busy();
+  if (breps.length) { await needFull('MakeSolid');
+    const r = occTry('MakeSolid', () => occMakeSolid(breps)); if (!r) return;
+    if (!r.open && !(brepProps(r.brep).vol > 1e-9)) { log('ⓘ The surfaces close up but overlap or duplicate each other (zero volume). Delete duplicate surfaces and try again.'); return; }
+    if (r.open) { log(`ⓘ Not closed — ${r.open} open (naked) edge(s) remain. Fill the gaps (Cap for planar holes, or add/extend surfaces), then run MakeSolid again.`); return; }
+    checkpoint(); removeIds(breps.map(o => o.id)); const n = addObj(keepProps(breps[0], r.brep), breps[0].layer); S.sel.clear(); S.sel.add(n.id); sync(); updateUI();
+    log(`${breps.length} surface(s) → 1 closed solid (volume ${fmt(brepProps(n).vol, 3)}${r.tol > 1e-3 ? `, gaps up to ${fmt(r.tol, 4)} sewn` : ''}).`); return; }
+  const r = meshWeldClose(meshes); if (r.open) { log(`ⓘ Not closed — ${r.open} open edge(s) remain.`); return; }
+  checkpoint(); removeIds(meshes.map(o => o.id)); const n = addObj(keepProps(meshes[0], r.mesh), meshes[0].layer); S.sel.clear(); S.sel.add(n.id); sync(); updateUI(); log(`${meshes.length} mesh(es) → 1 closed solid mesh.`);
+}, { alias: ['tosolid', 'createsolid'] });
 def('Pipe', 'pipe', '커브를 따라 원형 단면의 파이프 솔리드를 만듭니다.', async () => {
   const [o] = await getObjects('Select rail curve for pipe', isCurve, { one: true }); const C = curvePts(o);
   const r = await getPoint('Radius', { base: C[0], numberResolves: true, exclude: new Set([o.id]), preview: p => { const t = C[1].clone().sub(C[0]).normalize(); const u = Math.abs(t.z) < .9 ? V(0, 0, 1).cross(t).normalize() : V(1, 0, 0).cross(t).normalize(); return [arcPts(C[0], u, t.clone().cross(u), C[0].distanceTo(p), 0, Math.PI * 2, 64)]; } });
@@ -2688,6 +2883,37 @@ async function edgeOp(chamfer) {
 }
 def('FilletEdge', 'filletedge', '솔리드/폴리서피스 모서리를 롤링볼 방식으로 라운드 처리합니다. 모서리를 클릭해 고르고 Enter.', () => edgeOp(false), { alias: ['fe', 'filletedges'] });
 def('ChamferEdge', 'chamfer', '모서리를 지정 거리로 모따기합니다.', () => edgeOp(true), { alias: ['ce'] });
+/* ---- variable fillet / chamfer: click positions on the edge and give each its own R (or distance) ---- */
+async function varEdgeOp(chamfer) {
+  const nm = chamfer ? 'VariableChamferEdge' : 'VariableFilletEdge', what = chamfer ? 'distance' : 'radius';
+  await needFull(nm);
+  const edges = await getSub('edges', `Select edges for variable ${chamfer ? 'chamfer' : 'fillet'}`, o => isBrep(o) && o.solid);
+  const r0 = Math.abs(await getNumber(`${chamfer ? 'Chamfer distance' : 'Radius'} at the edge ends`, chamfer ? chamferD : filletR)) || (chamfer ? chamferD : filletR);
+  const items = edges.map(e => { const o = getObj(e.id), ed = brepTess(o).edges.find(x => x.i === e.i), pts = ed.pts.map(q => q.clone()); return { e, o, pts, h: [{ p: pts[0].clone(), r: r0 }, { p: pts.at(-1).clone(), r: r0 }] }; });
+  const fracOn = (P, q) => { const r = polyParamOf(P, q); return r.f; };
+  const valueAt = (it, q) => { const hs = it.h.map(h => ({ u: fracOn(it.pts, h.p), r: h.r })).sort((a, b) => a.u - b.u), u = fracOn(it.pts, q); if (u <= hs[0].u) return hs[0].r; for (let i = 0; i < hs.length - 1; i++) if (u <= hs[i + 1].u) { const t = (u - hs[i].u) / ((hs[i + 1].u - hs[i].u) || 1), s = t * t * (3 - 2 * t); return hs[i].r + (hs[i + 1].r - hs[i].r) * s; } return hs.at(-1).r; };
+  const ring = (it, p, r) => { const u = fracOn(it.pts, p), a = pointAtLen(it.pts, Math.max(0, u - .002)), b = pointAtLen(it.pts, Math.min(1, u + .002)), t = b.sub(a).normalize(); const x = Math.abs(t.z) < .9 ? V(0, 0, 1).cross(t).normalize() : V(1, 0, 0).cross(t).normalize(), y = t.clone().cross(x); const out = []; for (let k = 0; k <= 32; k++) { const g = k / 32 * Math.PI * 2; out.push(p.clone().addScaledVector(x, Math.cos(g) * r).addScaledVector(y, Math.sin(g) * r)); } return out; };
+  const handlesPreview = () => { const w = []; for (const it of items) { w.push(it.pts); for (const h of it.h) w.push(ring(it, h.p, h.r)); } return w; };
+  const itemOf = p => { let best = null; for (const it of items) { const r = polyParamOf(it.pts, p); if (!best || r.d < best.d) best = { d: r.d, it }; } return best.it; };
+  log(`Handles at both ends = ${fmt(r0)}. Click points on the edge to add ${what} handles (click near an existing handle to change it). Enter = apply.`);
+  for (;;) {
+    const p = await getPoint(`Point on edge for a new ${what} handle. Press Enter to apply`, { onPolys: items.map(it => it.pts), allowEnter: true, options: ['RemoveLast'], preview: q => { const it = itemOf(q); return [...handlesPreview(), ring(it, q, valueAt(it, q))]; }, tip: q => `${chamfer ? 'D' : 'R'} ${fmt(valueAt(itemOf(q), q))}` });
+    if (p && p.option) { for (const it of items) if (it.h.length > 2) { it.h.pop(); break; } continue; }
+    if (!p) break;
+    const it = itemOf(p), L = polyLen(it.pts), near = it.h.find(h => h.p.distanceTo(p) < L * .02);
+    const v = Math.abs(await getNumber(`${chamfer ? 'Distance' : 'Radius'} at this point`, +fmt(near ? near.r : valueAt(it, p))));
+    if (!(v > 0)) { log('Value must be greater than 0.'); continue; }
+    if (near) near.r = v; else it.h.splice(it.h.length - 1, 0, { p: p.clone(), r: v });
+    log(`Handle set: ${chamfer ? 'D' : 'R'} = ${fmt(v)} (${it.h.length} handles on this edge).`);
+  }
+  SUB.edges = []; rebuildCV(); await busy();
+  const by = new Map(); for (const it of items) { if (!by.has(it.o.id)) by.set(it.o.id, []); by.get(it.o.id).push({ i: it.e.i, h: it.h.map(h => ({ p: h.p, r: h.r })) }); }
+  const pairs = [];
+  for (const [id, specs] of by) { const o = getObj(id); const r = occTry(chamfer ? 'Variable chamfer' : 'Variable fillet', () => chamfer ? occVarChamfer(o, specs) : occVarFillet(o, specs)); if (!r) return; pairs.push([o, r]); }
+  replaceMany(pairs); log(`Variable ${chamfer ? 'chamfer' : 'fillet'} applied to ${items.length} edge(s): ${items.map(it => it.h.map(h => fmt(h.r)).join('→')).join(' | ')}.`);
+}
+def('VariableFilletEdge', 'varfillet', '가변 R 필렛: 모서리를 고른 뒤 모서리 위 원하는 위치를 클릭하고 그 위치의 R값을 입력합니다(여러 개 가능). 끝점 근처를 클릭하면 끝 R값을 바꿉니다. Enter로 적용.', () => varEdgeOp(false), { alias: ['varfillet', 'vfe'] });
+def('VariableChamferEdge', 'varchamfer', '가변 챔퍼: 모서리 위 원하는 위치마다 모따기 거리를 다르게 지정합니다. Enter로 적용.', () => varEdgeOp(true), { alias: ['varchamfer', 'vce'] });
 def('Shell', 'shell', '솔리드에서 선택한 면을 제거하고 일정 두께의 껍질(쉘)로 만듭니다.', async () => {
   await needFull('Shell'); let faces;
   let again = false;
@@ -3101,12 +3327,17 @@ const IC = {
   trim: `<path d="M3 18L21 6" stroke="${K}" stroke-width="1.6"/><path d="M14 3v18" stroke="#2a6ad0" stroke-width="1.6"/><path d="M15 10.7l6-4" stroke="${R}" stroke-dasharray="2 1.5"/><path d="M17 15l3 3m0-3l-3 3" stroke="${R}" stroke-width="1.6"/>`,
   split: `<path d="M3 16L10 9" stroke="${K}" stroke-width="1.6"/><path d="M14 5l7-3" stroke="${K}" stroke-width="1.6"/><path d="M12 2v20" stroke="#2a6ad0" stroke-width="1.6" stroke-dasharray="2 1.5"/>`,
   shell: `<path d="M4 8l8-4 8 4v9l-8 4-8-4z" fill="${F}" stroke="${B}"/><path d="M6.5 8.6L12 6l5.5 2.6L12 11.3z" fill="#fff" stroke="${B}"/><path d="M12 11.3v7.5" stroke="${B}" opacity=".4"/>`,
+  makesolid: `<path d="M5 8l7-4 7 4v8l-7 4-7-4z" fill="${F}" stroke="${B}"/><path d="M5 8l7 4 7-4M12 12v8" stroke="${B}" fill="none"/><path d="M15.5 16.5l2 2 4-5" stroke="#1a9a2a" stroke-width="1.8" fill="none"/>`,
+  varfillet: `<path d="M4 20V11Q4 4 11 4h9" stroke="${B}" stroke-width="1.4" fill="none"/><path d="M4 20V14Q4 7 13 6l7-2" stroke="${R}" stroke-width="1.6" fill="none" stroke-dasharray="0"/><circle cx="6" cy="12" r="1.8" fill="${R}"/><circle cx="15" cy="5.4" r="1.8" fill="${R}"/>`,
+  varchamfer: `<path d="M4 20V10l6-6h10" stroke="${B}" stroke-width="1.4" fill="none"/><path d="M4 20v-6l10-9h6" stroke="${R}" stroke-width="1.6" fill="none"/><circle cx="4.5" cy="14" r="1.8" fill="${R}"/><circle cx="14" cy="5" r="1.8" fill="${R}"/>`,
   cap: `<path d="M5 8v10c0 1.6 3.1 3 7 3s7-1.4 7-3V8" fill="${F}" stroke="${B}"/><ellipse cx="12" cy="8" rx="7" ry="3" fill="#ffe680" stroke="${R}" stroke-width="1.4"/>`,
   merge: `<rect x="3" y="6" width="18" height="12" fill="${F}" stroke="${B}"/><path d="M12 6v12" stroke="${R}" stroke-dasharray="2 1.5"/><path d="M8 12h8m-2-2 2 2-2 2m-4-4-2 2 2 2" stroke="${K}" fill="none"/>`,
   extrudesrf: `<path d="M4 15l6-3 10 2-6 3z" fill="${F}" stroke="${B}"/><path d="M4 15V8l6-3 10 2v7M10 12V5" stroke="${B}" stroke-dasharray="2 1.2" fill="none"/><path d="M14 13V3m-2.5 2.5L14 3l2.5 2.5" stroke="${R}" stroke-width="1.5" fill="none"/>`,
   dupedge: `<path d="M4 8l8-4 8 4v9l-8 4-8-4z" fill="${F}" stroke="${B}" opacity=".6"/><path d="M4 8l8 4 8-4" stroke="#e8c800" stroke-width="2.2" fill="none"/>`,
   dupborder: `<path d="M4 15c2-6 6-9 9-9s6 3 7 9z" fill="${F}" stroke="#e8c800" stroke-width="2"/>`,
   intersect: `<ellipse cx="9" cy="12" rx="6" ry="8" fill="${F}" stroke="${B}" opacity=".8"/><path d="M8 12h13" stroke="${B}"/><path d="M14 7v10" stroke="${R}" stroke-width="2"/>`,
+  sweep2: `<path d="M4 6C9 4 15 4 20 6M4 18C9 20 15 20 20 18" stroke="${K}" stroke-width="1.4" fill="none"/><path d="M5 6.2C3 10 3 14 5 17.8" stroke="${R}" stroke-width="1.6" fill="none"/><path d="M5 6l15 0v12H5z" fill="${F}" opacity=".55"/><path d="M19 6.2C17.5 10 17.5 14 19 17.8" stroke="${B}" stroke-width="1.2" fill="none"/>`,
+  sweep3: `<path d="M4 5C9 3 15 3 20 5M3 12C9 11 15 11 21 12M4 19C9 21 15 21 20 19" stroke="${K}" stroke-width="1.3" fill="none"/><path d="M4 5.2Q1.5 12 3 12Q1.5 12 4 18.8" stroke="${R}" stroke-width="1.6" fill="none"/><path d="M4 5h16l1 7-1 7H4z" fill="${F}" opacity=".5"/>`,
   sweep: `<path d="M3 19C8 19 14 14 18 5" stroke="${K}" stroke-width="1.4" fill="none"/><ellipse cx="5" cy="17" rx="2.5" ry="4" fill="${F}" stroke="${B}"/><ellipse cx="17" cy="7" rx="2.5" ry="3" fill="${F}" stroke="${B}" transform="rotate(30 17 7)"/>`,
   subdbox: `<path d="M5 9c0-3 3-5 7-5s7 2 7 5v6c0 3-3 5-7 5s-7-2-7-5z" fill="#d8c3ef" stroke="#6a3ea8"/><path d="M5 9c2 2 5 2.6 7 2.6s5-.6 7-2.6M12 11.6V20" stroke="#6a3ea8" fill="none"/><path d="M4 7l8-4 8 4v10l-8 4-8-4z" stroke="#c0157a" stroke-dasharray="1.5 1.5" fill="none"/>`,
   subdsphere: `<circle cx="12" cy="12" r="8" fill="#d8c3ef" stroke="#6a3ea8"/><rect x="4.5" y="4.5" width="15" height="15" stroke="#c0157a" stroke-dasharray="1.5 1.5" fill="none"/>`,
@@ -3128,8 +3359,8 @@ const MENUS = {
   Edit: ['Undo', 'Redo', '-', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Lock', 'Unlock'],
   View: ['ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '-', '4View', 'MaxViewport', '-', 'Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '-', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '-', 'Grid'],
   Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', '-', 'DupEdge', 'DupBorder', 'Intersect'],
-  Surface: ['Plane', 'PlanarSrf', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '-', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
-  Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'MergeAllFaces'],
+  Surface: ['Plane', 'PlanarSrf', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '-', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
+  Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces'],
   SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeFace', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
   Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '-', 'Array', 'ArrayPolar'],
   Dimension: ['Dim'],
@@ -3147,14 +3378,14 @@ const TABS = {
   'Visibility': ['Hide', 'Show', 'Lock', 'Unlock'],
   'Transform': ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
   'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
-  'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '|', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
-  'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'MergeAllFaces', '|', 'Volume'],
+  'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '|', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
+  'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces', '|', 'Volume'],
   'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeFace', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
   'Mesh Tools': ['Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL'],
   'Render Tools': ['Rendered', 'ViewCaptureToFile', 'Properties'],
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
-const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
+const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
 const DOCK = ['Undo', '_orbit', '_pan', 'Polyline', 'Curve', 'Circle', 'Box', 'Extrude', 'FilletEdge', 'Trim', 'SubDBox', 'Move', 'Delete', '_panel', '_esc', '_enter'];
 let curTab = 'Standard';
 const btn = n => n === '|' ? '<i class="sep"></i>' : n === '_sel' ? `<button class="tb" data-c="_sel" title="Select (Esc)">${ICON('select')}</button>` : `<button class="tb" data-c="${n}" title="${n} — ${CMD[n].ko}">${ICON(CMD[n].ic)}</button>`;
@@ -3562,7 +3793,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir() };
+window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf };
 
 </script>
 </body>
