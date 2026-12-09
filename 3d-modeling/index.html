@@ -779,6 +779,24 @@ function occSplitRegions(o, cutters, viewDir) {
   const groups = new Map(); faces.forEach((f, i) => { const r = find(i); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(f); });
   return [...groups.values()];
 }
+/* split a closed solid with cutters (surfaces, solids, or curves projected along the view) into closed solid pieces:
+   the part of the cutting surface inside the solid becomes the new face of every piece */
+function occSplitSolid(o, cutters, viewDir) {
+  const sh = shapeOf(o), Z = shapeSize(sh), tools = cutterShapes(cutters, viewDir, Z.size);
+  const sp = new OC.BRepAlgoAPI_Splitter(); sp.SetArguments(oList([sh])); sp.SetTools(oList(tools)); sp.Build(oP());
+  const solids = explore(sp.Shape(), 'TopAbs_SOLID').map(s => OC.TopoDS.Solid(s)); if (solids.length < 2) return null;
+  return solids.map(s => { try { const u = new OC.ShapeUpgrade_UnifySameDomain(s, true, true, false); u.Build(); return u.Shape(); } catch (e) { return s; } });
+}
+/* extrude a whole (poly)surface along vec: Solid=true → closed solid (bottom + top copy + side walls from the open edges) */
+function occExtrudeSrf(o, vec, solid) {
+  const F = faceList(o), sides = [];
+  for (const e of freeEdges(o)) { const pr = new OC.BRepPrimAPI_MakePrism(e, gV(vec), false, true).Shape(); for (const f of explore(pr, 'TopAbs_FACE')) sides.push(OC.TopoDS.Face(f)); }
+  if (!solid) { if (!sides.length) throw new Error('This surface has no open edges'); return mkBrep(sewFaces(sides, 1e-4), { sub: 'Extrusion' }); }
+  if (F.length === 1) { const pr = new OC.BRepPrimAPI_MakePrism(F[0], gV(vec), false, true).Shape(); return mkBrep(pr, { sub: 'Extrusion' }); }
+  const t = new OC.gp_Trsf(); t.SetTranslation(gV(vec)); const top = explore(new OC.BRepBuilderAPI_Transform(compound(F), t, true).Shape(), 'TopAbs_FACE').map(f => OC.TopoDS.Face(f));
+  const tol = Math.max(1e-4, shapeSize(shapeOf(o)).size * 1e-6); const sh = sewFaces([...F, ...top, ...sides], tol);
+  return mkBrep(sh, { sub: 'Extrusion' });
+}
 function nearestRegion(regions, p) {
   let best = 0, bd = Infinity; const vx = new OC.BRepBuilderAPI_MakeVertex(gP(p)).Vertex();
   regions.forEach((g, i) => { for (const f of g) { const d = new OC.BRepExtrema_DistShapeShape(vx, f); const v = d.Value(); if (v < bd) { bd = v; best = i; } } });
@@ -968,6 +986,16 @@ function meshExtrude(o, vec, cap = true) {
   const isos = [P, top]; const verts = o.kind === 'poly' ? ringOf(P) : [0, .25, .5, .75].map(f => pointAtLen(P, f)).concat(o.closed ? [] : [P[P.length - 1]]);
   for (const p of verts) isos.push([p, p.clone().add(vec)]);
   return meshFromTris(tris, { closed: !!closed, isos, sub: closed ? 'Extrusion' : 'Surface' });
+}
+function meshExtrudeSrf(o, vec, solid) {   // lite mode: extrude an open mesh surface (bottom + top + side walls from boundary edges)
+  const P = o.pos, key = (x, y, z) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`, cnt = new Map(), tris = [];
+  const vtx = i => V(P[i], P[i + 1], P[i + 2]);
+  for (let i = 0; i < P.length; i += 9) { const k = [0, 3, 6].map(j => key(P[i + j], P[i + j + 1], P[i + j + 2]));
+    for (let e = 0; e < 3; e++) { const a = k[e], b = k[(e + 1) % 3], kk = a < b ? a + '|' + b : b + '|' + a, c = cnt.get(kk); if (c) c.n++; else cnt.set(kk, { n: 1, a: vtx(i + e * 3), b: vtx(i + ((e + 1) % 3) * 3) }); } }
+  const bnd = [...cnt.values()].filter(c => c.n === 1);
+  for (const { a, b } of bnd) { const a2 = a.clone().add(vec), b2 = b.clone().add(vec); tris.push([a, b, b2], [a, b2, a2]); }
+  if (solid) for (let i = 0; i < P.length; i += 9) { const a = vtx(i), b = vtx(i + 3), c = vtx(i + 6); tris.push([a, c, b], [a.clone().add(vec), b.clone().add(vec), c.clone().add(vec)]); }
+  return meshFromTris(tris, { closed: !!solid, sub: solid ? 'Extrusion' : 'Surface' });
 }
 function meshPlanarSrf(o) {
   const P = curvePts(o); const t = triangulatePlanar(P); if (!t.length) return null;
@@ -2590,7 +2618,7 @@ def('ExtrudeCrv', 'extrude', '커브를 작업평면 수직(평면 커브는 커
   }
   const h = typeof r === 'number' ? r : r.clone().sub(base).dot(n); if (Math.abs(h) < 1e-9) return;
   await busy(); const k = await kern(); if (!k) liteNote(); commitAdd(cs.map(o => { const vec = curveNormal(o, P).multiplyScalar(h); return k ? occTry('Extrude', () => occExtrude(o, vec, extrudeSolid)) : meshExtrude(o, vec, extrudeSolid); }), `Created ${cs.length} extrusion(s).`);
-}, { alias: ['ex', 'extrude'] });
+}, { alias: ['ex'] });
 def('Revolve', 'revolve', '커브를 축을 중심으로 회전시켜 NURBS 서피스를 만듭니다. Enter=360°.', async () => {
   const cs = await getObjects('Select curves to revolve', isCurve); const ex = new Set(cs.map(o => o.id));
   const a = await getPoint('Start of revolve axis', { exclude: ex }); const b = await getPoint('End of revolve axis', { base: a, exclude: ex });
@@ -2673,7 +2701,35 @@ def('Cap', 'cap', '열린 폴리서피스의 평면 구멍을 막아 닫힌 솔�
   if (pairs.length) { replaceMany(pairs); log(`${n} cap(s) added.`); }
 });
 def('MergeAllFaces', 'merge', '같은 평면/서피스 위의 인접 면을 하나로 병합합니다.', async () => { await needFull('MergeAllFaces'); const objs = await getObjects('Select polysurfaces', isBrep); await needKernel(); replaceMany(objs.map(o => [o, occMergeFaces(o)])); log('Faces merged.'); }, { alias: ['maf'] });
-def('ExtrudeSrf', 'extrudesrf', '서피스/폴리서피스 면 또는 SubD 면을 돌출합니다. (면을 클릭해 선택)', async () => {
+let srfDir = 'Normal';
+function srfNormal(o) {   // area-weighted average normal of a surface (exact for planar ones)
+  const t = o.type === 'brep' ? brepTess(o) : o, P = t.pos, n = V(), a = V(), b = V(), c = V();
+  for (let i = 0; i < P.length; i += 9) { a.set(P[i], P[i + 1], P[i + 2]); b.set(P[i + 3], P[i + 4], P[i + 5]).sub(a); c.set(P[i + 6], P[i + 7], P[i + 8]).sub(a); n.add(b.cross(c)); }
+  return n.length() < 1e-12 ? P_().n.clone() : n.normalize();
+}
+def('ExtrudeSrf', 'extrudesrf', '서피스(평면·곡면·폴리서피스)를 돌출합니다. Solid=Yes면 윗면·옆면을 만들어 닫힌 솔리드가 됩니다. Direction=Normal(서피스 법선)/CPlaneZ.', async () => {
+  const ss = await getObjects('Select surfaces to extrude', o => (isBrep(o) && !o.solid) || (isMesh(o) && !o.closed)); const ex = new Set(ss.map(o => o.id));
+  const k = await kern(); if (!k && ss.some(isBrep)) await needFull('ExtrudeSrf');
+  let r; const dirOf = o => srfDir === 'Normal' ? srfNormal(o) : P_().n.clone();
+  for (;;) {
+    const n = dirOf(ss[0]), base = objBox(ss[0]).getCenter(V());
+    r = await getPoint('Extrusion distance', { axis: { o: base, d: n }, numberResolves: true, rubber: true, base, exclude: ex, options: [`Solid=${extrudeSolid ? 'Yes' : 'No'}`, `Direction=${srfDir}`],
+      preview: p => { const h = p.clone().sub(base).dot(n), w = []; for (const o of ss) { const d = dirOf(o).multiplyScalar(h); for (const l of objWires(o)) { w.push(l, l.map(q => q.clone().add(d))); w.push([l[0], l[0].clone().add(d)]); } } return w; }, tip: p => fmt(p.clone().sub(base).dot(n)) });
+    if (r && r.option) { if (r.option.startsWith('Solid')) extrudeSolid = !extrudeSolid; else srfDir = srfDir === 'Normal' ? 'CPlaneZ' : 'Normal'; continue; } break;
+  }
+  const n0 = dirOf(ss[0]), base0 = objBox(ss[0]).getCenter(V()), h = typeof r === 'number' ? r : r.clone().sub(base0).dot(n0); if (Math.abs(h) < 1e-9) return;
+  await busy(); const out = [];
+  for (const o of ss) { const vec = dirOf(o).multiplyScalar(h); const x = o.type === 'brep' ? occTry('ExtrudeSrf', () => occExtrudeSrf(o, vec, extrudeSolid)) : meshExtrudeSrf(o, vec, extrudeSolid); if (x) out.push(keepProps(o, x)); }
+  commitAdd(out, `${out.length} surface(s) extruded${extrudeSolid ? ' into solids' : ''}.`);
+}, { alias: ['extsrf'] });
+def('Extrude', 'extrude', '커브 또는 서피스를 돌출합니다(선택한 객체 종류에 따라 ExtrudeCrv / ExtrudeSrf). 곡면 서피스도 Solid=Yes면 솔리드가 됩니다.', async () => {
+  const srfOk = o => (isBrep(o) && !o.solid) || (isMesh(o) && !o.closed);
+  let objs = selObjs().filter(o => isCurve(o) || srfOk(o));
+  if (!objs.length) objs = await getObjects('Select curves or surfaces to extrude', o => isCurve(o) || srfOk(o));
+  const crv = objs.filter(isCurve); S.sel.clear(); (crv.length ? crv : objs).forEach(o => S.sel.add(o.id));
+  return crv.length ? CMD.ExtrudeCrv.fn() : CMD.ExtrudeSrf.fn();
+});
+def('ExtrudeFace', 'extrudesrf', '솔리드/폴리서피스의 개별 면 또는 SubD 면을 돌출합니다. (면을 클릭해 선택)', async () => {
   const faces = await getSub('faces', 'Select surfaces or SubD faces to extrude', o => isBrep(o) || isSubD(o), { keep: true });
   const first = faces[0], fo = getObj(first.id), vis = VIS.get(first.id); let n = V(), c = V(), cnt = 0;
   for (const f of faces) { const v_ = VIS.get(f.id); const { tf, pos } = v_.userData; tf.forEach((fi, t) => { if (fi !== f.i) return; const a = V(pos[t * 9], pos[t * 9 + 1], pos[t * 9 + 2]), b = V(pos[t * 9 + 3], pos[t * 9 + 4], pos[t * 9 + 5]), d = V(pos[t * 9 + 6], pos[t * 9 + 7], pos[t * 9 + 8]); n.add(b.clone().sub(a).cross(d.clone().sub(a))); c.add(a).add(b).add(d); cnt += 3; }); }
@@ -2769,7 +2825,18 @@ def('Trim', 'trim', '절단 객체(커브·서피스)로 커브나 서피스의 
       checkpoint(); removeIds([o.id]); const wasCut = cut.has(o.id); cut.delete(o.id); S.hl.delete(o.id);
       outs.forEach(c => { const nn = addObj(keepProps(o, c), o.layer); if (wasCut) { cut.add(nn.id); S.hl.add(nn.id); } }); sync(); updateUI(); n++;
     } else {
-      await needFull('Trim (surfaces)'); await busy(); const regions = occTry('Trim', () => occSplitRegions(o, tools, vdir())); if (!regions) { log('Cutting objects do not intersect this surface.'); continue; }
+      await needFull('Trim (surfaces)'); await busy();
+      if (o.solid) {   // closed solid: cut it into closed pieces — the cutting surface becomes the new face (stays a solid)
+        const pcs = occTry('Trim', () => occSplitSolid(o, tools, vdir()));
+        if (pcs) {
+          const kill = nearestRegion(pcs.map(x => [x]), p), keep = pcs.filter((_, i) => i !== kill); checkpoint();
+          const wasCut = cut.has(o.id); const outs = keep.map(x => keepProps(o, mkBrep(x, { sub: o.sub })));
+          replaceObj(o, outs[0]); for (const x of outs.slice(1)) { const nn = addObj(x, o.layer); if (wasCut) { cut.add(nn.id); S.hl.add(nn.id); } }
+          if (!wasCut) S.hl.delete(o.id); sync(); updateUI(); n++; continue;
+        }
+        log('ⓘ The cutting object does not pass completely through the solid — trimming its skin instead (result is open).');
+      }
+      const regions = occTry('Trim', () => occSplitRegions(o, tools, vdir())); if (!regions) { log('Cutting objects do not intersect this surface.'); continue; }
       const kill = nearestRegion(regions, p), keep = regions.filter((_, i) => i !== kill).flat(); if (!keep.length) continue;
       const nb = keepProps(o, mkBrep(sewFaces(keep, 1e-4), { sub: o.sub })); checkpoint(); replaceObj(o, nb); if (!cut.has(o.id)) S.hl.delete(o.id); sync(); updateUI(); n++;
     }
@@ -3061,9 +3128,9 @@ const MENUS = {
   Edit: ['Undo', 'Redo', '-', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Lock', 'Unlock'],
   View: ['ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '-', '4View', 'MaxViewport', '-', 'Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '-', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '-', 'Grid'],
   Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', '-', 'DupEdge', 'DupBorder', 'Intersect'],
-  Surface: ['Plane', 'PlanarSrf', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '-', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
-  Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'MergeAllFaces'],
-  SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeSrf', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
+  Surface: ['Plane', 'PlanarSrf', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '-', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
+  Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'MergeAllFaces'],
+  SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeFace', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
   Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '-', 'Array', 'ArrayPolar'],
   Dimension: ['Dim'],
   Analyze: ['Distance', 'Length', 'Area', 'Volume', '-', 'BoundingBox', 'What'],
@@ -3080,15 +3147,15 @@ const TABS = {
   'Visibility': ['Hide', 'Show', 'Lock', 'Unlock'],
   'Transform': ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
   'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
-  'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '|', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
+  'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Pipe', '|', 'Trim', 'Split', 'Join', 'Explode', 'MergeAllFaces'],
   'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'MergeAllFaces', '|', 'Volume'],
-  'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeSrf', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
+  'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeFace', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
   'Mesh Tools': ['Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL'],
   'Render Tools': ['Rendered', 'ViewCaptureToFile', 'Properties'],
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
-const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'Revolve', 'Loft', 'Sweep1', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
-const DOCK = ['Undo', '_orbit', '_pan', 'Polyline', 'Curve', 'Circle', 'Box', 'ExtrudeCrv', 'FilletEdge', 'Trim', 'SubDBox', 'Move', 'Delete', '_panel', '_esc', '_enter'];
+const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'ChamferEdge', 'Shell', 'Cap', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
+const DOCK = ['Undo', '_orbit', '_pan', 'Polyline', 'Curve', 'Circle', 'Box', 'Extrude', 'FilletEdge', 'Trim', 'SubDBox', 'Move', 'Delete', '_panel', '_esc', '_enter'];
 let curTab = 'Standard';
 const btn = n => n === '|' ? '<i class="sep"></i>' : n === '_sel' ? `<button class="tb" data-c="_sel" title="Select (Esc)">${ICON('select')}</button>` : `<button class="tb" data-c="${n}" title="${n} — ${CMD[n].ko}">${ICON(CMD[n].ic)}</button>`;
 function buildChrome() {
@@ -3316,7 +3383,7 @@ function helpHTML() {
     <li><b>FilletEdge / ChamferEdge</b> — 모서리를 클릭해 고르고(다시 클릭하면 해제) <code>NextRadius</code>로 반지름 지정 → Enter</li>
     <li><b>Trim</b> — 절단 객체 선택 → Enter → 잘라낼 부분 클릭(반복) → Enter. 커브는 활성 뷰 기준 겉보기 교차, 서피스는 뷰 방향 투영으로 자릅니다</li>
     <li><b>Split</b> — 나눌 객체 → 절단 객체 · <b>Shell</b> — 제거할 면 클릭 → Thickness → Enter</li>
-    <li><b>SubD</b> — SubDBox/Sphere/Cylinder → PointsOn(F10)으로 케이지 정점 드래그 · ExtrudeSrf로 면 돌출 · Crease · <b>Tab</b> 매끄러운/박스 표시 · ToNURBS로 NURBS 변환</li>
+    <li><b>SubD</b> — SubDBox/Sphere/Cylinder → PointsOn(F10)으로 케이지 정점 드래그 · ExtrudeFace로 면 돌출 · Crease · <b>Tab</b> 매끄러운/박스 표시 · ToNURBS로 NURBS 변환</li>
     <li>원·호·타원은 정확한 유리(rational) NURBS이며 커널에는 해석적 원뿔곡선으로 전달됩니다 · 파일 ▸ ExportSTEP으로 Rhino/SolidWorks/Fusion과 교환</li></ul>
     <div class="psec">좌표 입력 (명령행)</div><ul class="hl"><li><code>10,20,5</code> 절대 좌표 (활성 작업평면)</li><li><code>r10,0</code> 또는 <code>@10,0</code> 상대 좌표</li><li><code>25&lt;45</code> 거리&lt;각도 (상대)</li><li><code>30</code> 거리 제약 후 방향 클릭 · 반지름/높이에는 바로 적용</li></ul>
     <div class="psec">단축키</div><ul class="hl"><li>Ctrl+Z / Ctrl+Y 실행취소·재실행 · Ctrl+A 전체선택 · Ctrl+S 저장</li><li>Del 삭제 · Esc 취소/선택해제 · Enter·Space 확인/반복</li><li>F3 Osnap · F7 Grid · F8 Ortho · F9 Snap · F10/F11 PointsOn/Off · Shift 임시 Ortho</li></ul>
@@ -3495,7 +3562,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion };
+window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir() };
 
 </script>
 </body>
