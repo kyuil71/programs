@@ -103,7 +103,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 </head>
 <body data-theme="light">
 <div id="app">
-  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen (F11 in the browser also works) — Esc or this button to exit">⛶ Full screen</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
+  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen on/off (F1) — Esc also exits">⛶ Full screen (F1)</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
   <div id="menubar"></div>
   <div id="tbtabs"></div>
   <div id="toolbar"></div>
@@ -2791,7 +2791,7 @@ fileIn.onchange = async () => {
   } catch (e) { console.error(e); log('Import failed: ' + e.message); }
 };
 def('Demo', 'demo', '예제 모델(CMF 소재가 적용된 제품 형상)을 불러옵니다.', () => { if (S.req) cancelReq(); buildDemo(); }, { t: 1 });
-def('Help', 'help', '도움말 패널을 엽니다. (F1)', () => showPanel('help'), { t: 1 });
+def('Help', 'help', '도움말 패널을 엽니다. (F2)', () => showPanel('help'), { t: 1 });
 def('Properties', 'props', '속성 패널을 엽니다.', () => showPanel('props'), { t: 1 });
 def('Layers', 'layers', '레이어 패널을 엽니다.', () => showPanel('layers'), { t: 1 });
 def('DisplayPanel', 'display', '디스플레이 패널을 엽니다.', () => showPanel('display'), { t: 1 });
@@ -3905,7 +3905,7 @@ function buildStatus() {
   $('ptabs').innerHTML = [['props', 'Properties', 'props'], ['materials', 'Materials', 'mode_rendered'], ['layers', 'Layers', 'layers'], ['display', 'Display', 'display'], ['help', 'Help', 'help']].map(([k, l, ic]) => `<div class="ptab" data-p="${k}">${ICON(ic)}<span>${l}</span></div>`).join('') + `<div class="ptab close" title="Close">✕</div>`;
   $('ptabs').querySelectorAll('.ptab').forEach(t => t.onclick = () => { if (t.classList.contains('close')) { document.body.classList.remove('panel-open'); return; } panel = t.dataset.p; updateUI(); });
   $('btnTheme').onclick = () => setTheme(S.theme === 'light' ? 'dark' : 'light');
-  { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
+  { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen (F1)' : '⛶ Full screen (F1)'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
     b.onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
     document.addEventListener('fullscreenchange', sync); }
 }
@@ -3926,6 +3926,7 @@ cmdInput.addEventListener('keydown', e => {
 });
 cmdInput.addEventListener('blur', () => setTimeout(() => { acEl.style.display = 'none'; }, 150));
 document.addEventListener('keydown', e => {
+  if (e.key === 'F1') { e.preventDefault(); $('btnFull').click(); return; }   // F1 = full screen on/off (works from any field)
   const t = e.target, tag = t.tagName;
   if (t !== cmdInput && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) {   // panel fields: Enter/Esc hand the keyboard back to the command line
     if (!t.closest('#sweepdlg') && (e.key === 'Enter' || e.key === 'Escape') && tag !== 'TEXTAREA') { setTimeout(() => t.blur(), 0); if (e.key === 'Escape') escape(); }
@@ -3936,7 +3937,7 @@ document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase(); const map = { z: e.shiftKey ? 'Redo' : 'Undo', y: 'Redo', a: 'SelAll', s: 'Save', o: 'Open' };
     if (map[k] && !(t === cmdInput && cmdInput.value && k === 'a')) { e.preventDefault(); runCommand(map[k]); } return;
   }
-  const fk = { F1: 'Help', F3: 'Osnap', F7: 'Grid', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn', F11: 'PointsOff' }[e.key];
+  const fk = { F2: 'Help', F3: 'Osnap', F7: 'Grid', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn', F11: 'PointsOff' }[e.key];
   if (e.key === 'Tab') {   // Rhino: Tab locks the direction while picking a point from a base point; otherwise SubD display toggle
     const r = S.req; e.preventDefault();
     if (r && r.type === 'point' && (r.base || r.axis) && !(t === cmdInput && acItems.length)) {
@@ -4048,7 +4049,7 @@ async function buildDemo() {
    ========================================================= */
 buildChrome(); buildStatus(); buildGrids(); layoutViews(); setPrompt(); applyEnvironment();
 log('K·Rhino 3D — Rhinoceros-style NURBS/solid modeler (single-file web edition)');
-log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F1 for help.');
+log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F2 for help, F1 for full screen.');
 let restored = false, restoredUi = false;
 loadKernel().catch(() => log('ⓘ NURBS kernel is not available on this host — Lite mode: curves, SubD, meshes, booleans and materials all work; FilletEdge/Shell/STEP need the standalone file.'));
 views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0))));
