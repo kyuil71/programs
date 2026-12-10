@@ -152,11 +152,11 @@ kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;borde
 #toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#000d;color:#fff;padding:8px 16px;border-radius:18px;display:none;z-index:400;max-width:70vw;text-align:center}
 </style>
 <script type="importmap">{"imports":{
-"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
-"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
-"three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.18/build/index.module.js",
-"three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.28/build/index.module.js"
+"three":"../vendor/three-0.187.0/build/three.module.js",
+"three/addons/":"../vendor/three-0.187.0/examples/jsm/",
+"three/examples/jsm/":"../vendor/three-0.187.0/examples/jsm/",
+"three-mesh-bvh":"../vendor/three-mesh-bvh-0.9.18/index.module.js",
+"three-gpu-pathtracer":"../vendor/three-gpu-pathtracer-0.0.28/index.module.js"
 }}</script>
 </head>
 <body>
@@ -580,7 +580,7 @@ function addMat(def) { const k = newMatKey(); ST.mats[k] = { ...def }; return k;
 function gcMats() { const used = new Set(ST.parts.map(p => p.matKey)); for (const k of Object.keys(ST.mats)) if (!used.has(k)) { delete ST.mats[k]; if (TM[k]) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; } } }
 
 /* =========================================================
-   ENVIRONMENTS — procedural studio HDRIs (float equirect), Poly Haven online HDRIs, user files
+   ENVIRONMENTS — procedural studio HDRIs (float equirect), bundled photo HDRIs, user files
    ========================================================= */
 const hex = h => new THREE.Color(h);   // linear
 const STUDIOS = [
@@ -657,19 +657,12 @@ async function loadHDRFromBuffer(buf, name) {
   tex.mapping = THREE.EquirectangularReflectionMapping; tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.LinearSRGBColorSpace; tex.flipY = ext === 'hdr'; tex.needsUpdate = true;
   return tex;
 }
-const PH_API = 'https://api.polyhaven.com';
-async function polyHavenList(cat) {
-  ENV.phList = ENV.phList || {}; if (ENV.phList[cat]) return ENV.phList[cat];
-  const r = await fetch(`${PH_API}/assets?type=hdris&categories=${encodeURIComponent(cat)}`); if (!r.ok) throw new Error('HTTP ' + r.status);
-  const j = await r.json(); const list = Object.entries(j).map(([id, a]) => ({ id, name: a.name || id, thumb: a.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=256&height=128`, dl: a.download_count || 0 })).sort((a, b) => b.dl - a.dl).slice(0, 60);
-  ENV.phList[cat] = list; return list;
-}
-async function polyHavenTex(id, res = '1k') {
-  const key = 'ph:' + id + ':' + res; if (ENV.cache[key]) return ENV.cache[key];
-  let url = `https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/${res}/${id}_${res}.hdr`;
-  try { const f = await (await fetch(`${PH_API}/files/${id}`)).json(); const u = f?.hdri?.[res]?.hdr?.url; if (u) url = u; } catch (e) { }
-  const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
-  const tex = await loadHDRFromBuffer(await r.arrayBuffer(), 'x.hdr'); ENV.cache[key] = tex; return tex;
+/* photographic HDRIs bundled with the site (Poly Haven, CC0) — no network service needed */
+const HDRIS = [['venice_sunset_1k', '베니스 석양'], ['royal_esplanade_1k', '로열 에스플러네이드 (도심 광장)'], ['pedestrian_overpass_1k', '보행 육교 (흐린 하늘)'], ['quarry_01_1k', '채석장 (맑은 낮)'], ['blouberg_sunrise_2_1k', '블라우버그 해변 일출'], ['spruit_sunrise_1k', '스프루잇 일출 (들판)'], ['moonless_golf_1k', '골프장 밤']].map(([id, name]) => ({ id, name, thumb: `./hdri/${id}.jpg` }));
+async function bundledHDRI(id) {
+  const key = 'h:' + id; if (ENV.cache[key]) return ENV.cache[key];
+  const r = await fetch(`./hdri/${id}.hdr`); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const tex = await loadHDRFromBuffer(await r.arrayBuffer(), id + '.hdr'); ENV.cache[key] = tex; return tex;
 }
 let _bgTex = null;
 async function applyEnv() {
@@ -677,7 +670,8 @@ async function applyEnv() {
   try {
     if (E.kind === 'studio') tex = studioTex(E.id);
     else if (E.kind === 'custom' && E.custom) tex = customEnvTex(E.custom);
-    else if (E.kind === 'ph') { busy(true, `HDRI 내려받는 중… (${E.name})`); tex = await polyHavenTex(E.id, E.res || '1k'); }
+    else if (E.kind === 'hdri') { busy(true, `HDRI 불러오는 중… (${E.name})`); tex = await bundledHDRI(E.id); }
+    else if (E.kind === 'ph') { E.kind = 'studio'; E.id = 'startup'; E.name = studioById('startup').name; tex = studioTex('startup'); }   // old projects: online HDRIs are no longer used
     else if (E.kind === 'user') { const u = ENV.user.find(x => x.id === E.id); if (u) tex = u.tex; else { E.kind = 'studio'; E.id = 'startup'; tex = studioTex('startup'); } }
   } catch (e) { toast('HDRI를 불러오지 못했습니다: ' + e.message + ' — 내장 스튜디오를 사용합니다.'); E.kind = 'studio'; E.id = 'startup'; E.name = studioById('startup').name; tex = studioTex('startup'); }
   finally { busy(false); }
@@ -810,7 +804,7 @@ function subdGeometry(o, quality) {
    OPENCASCADE KERNEL (B-rep from K·Rhino, STEP) — replicad-opencascadejs WASM, loaded on demand
    ========================================================= */
 let OC = null, _ocP = null;
-const KERNEL_BASE = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/';
+const KERNEL_BASE = new URL('../vendor/replicad-opencascadejs-1.2.1/', location.href).href;
 async function fetchProgress(url, onp) {
   const r = await fetch(url); if (!r.ok) throw new Error(r.status + ' ' + url);
   const total = +r.headers.get('content-length') || 23e6; if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
@@ -1092,7 +1086,7 @@ async function importFile(file) {
     else if (ext === 'step' || ext === 'stp') { const text = await file.text(); await importSTEP(text, baseName(nm)); }
     else if (ext === '3dm') {
       busy(true, 'Rhino 3DM 라이브러리(rhino3dm) 불러오는 중…');
-      const ld = new Rhino3dmLoader(); ld.setLibraryPath('https://cdn.jsdelivr.net/npm/rhino3dm@8.32.1/');
+      const ld = new Rhino3dmLoader(); ld.setLibraryPath(new URL('../vendor/rhino3dm-8.32.1/', location.href).href);
       const buf = await file.arrayBuffer(); const obj = await new Promise((res, rej) => ld.parse(buf, res, rej));
       const layers = obj.userData?.layers || [];
       setModel(itemsFromObject(obj, '3DM', o => o.userData?.attributes?.name, o => layers[o.userData?.attributes?.layerIndex]?.name), { name: baseName(nm), format: 'Rhino 3DM', up: 'Z', unit: 'mm' });
@@ -1623,7 +1617,7 @@ async function runAnimation(o) {
     os = makeOffscreen(W, H, o); const wrap = document.querySelector('#mbody .rprev'); os.cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.cv);
     if (o.format === 'webm') {
       if (!('VideoEncoder' in window)) throw new Error('이 브라우저는 영상 인코딩(WebCodecs)을 지원하지 않습니다. 360° 뷰어나 프레임 형식을 선택하세요.');
-      const WM = await import('https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs');
+      const WM = await import(new URL('../vendor/webm-muxer-5.1.4/webm-muxer.mjs', location.href).href);
       target = new WM.ArrayBufferTarget(); muxer = new WM.Muxer({ target, video: { codec: 'V_VP9', width: W, height: H, frameRate: o.fps }, firstTimestampBehavior: 'offset' });
       enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { console.error(e); } });
       enc.configure({ codec: 'vp09.00.10.08', width: W, height: H, bitrate: Math.round(W * H * o.fps * .25), framerate: o.fps });
@@ -1854,7 +1848,7 @@ function aiCapture() {
     try { const cv = await aiDenoiseImage(bmp, camera, ST.env.bg === 'transparent'); if (!cv || gen !== AI.gen) return;
       if (AI.tex) AI.tex.dispose(); AI.tex = new THREE.CanvasTexture(cv); AI.tex.colorSpace = THREE.SRGBColorSpace; AI.tex.minFilter = AI.tex.magFilter = THREE.LinearFilter; AI.tex.generateMipmaps = false;
       aiQuad.m.map = AI.tex; aiQuad.m.needsUpdate = true; AI.valid = true; AI.at = s; }
-    catch (e) { if (gen === AI.gen) aiFail(e); }
+    catch (e) { if (gen === AI.gen || AI.failed) aiFail(e); }
     finally { AI.busy = false; bmp.close(); }
   }).catch(e => { AI.busy = false; aiFail(e); });
 }
@@ -1938,7 +1932,7 @@ const COLORS = [
   ['파스텔', [['파스텔 피치', '#f6c9b4'], ['파스텔 핑크', '#f3c6d3'], ['파스텔 라일락', '#d9cdee'], ['파스텔 블루', '#c4d8f0'], ['파스텔 민트', '#c5ead9'], ['파스텔 레몬', '#f4ecb0'], ['버터', '#f3e2a9'], ['블러시', '#e8c4c0']]],
   ['메탈 톤', [['실버', '#c9ccd1'], ['샴페인 골드', '#d8c39a'], ['골드', '#e5b85c'], ['로즈 골드', '#e7a98f'], ['브론즈', '#a6744a'], ['코퍼', '#d08a5c'], ['티타늄', '#a7a49e'], ['건메탈', '#4a4d52']]],
 ];
-const ENV_CATS = [['studio', '내장 스튜디오'], ['ph:studio', '온라인 · 스튜디오'], ['ph:indoor', '온라인 · 실내'], ['ph:outdoor', '온라인 · 실외'], ['ph:skies', '온라인 · 하늘'], ['user', '내 HDRI']];
+const ENV_CATS = [['studio', '내장 스튜디오'], ['hdri', '사진 HDRI (실외·도심)'], ['user', '내 HDRI']];
 const LIB = { tab: 'mat', cat: { mat: '전체', color: '전체', env: 'studio', mine: '전체' }, q: '' };
 function libEntries() {
   const t = LIB.tab;
@@ -1949,8 +1943,7 @@ function libEntries() {
     const c = LIB.cat.env;
     if (c === 'studio') return STUDIOS.map(s => ({ kind: 'env', cat: c, id: s.id, label: s.name, name: s.name, src: 'studio', thumb: studioThumb(s.id) }));
     if (c === 'user') return ENV.user.map(u => ({ kind: 'env', cat: c, id: u.id, label: u.name, name: u.name, src: 'user', thumb: u.thumb }));
-    const list = ENV.phList?.[c.slice(3)]; if (!list) return null;
-    return list.map(a => ({ kind: 'env', cat: c, id: a.id, label: a.name, name: a.name, src: 'ph', thumb: a.thumb }));
+    return HDRIS.map(a => ({ kind: 'env', cat: c, id: a.id, label: a.name, name: a.name, src: 'hdri', thumb: a.thumb }));
   }
   return [];
 }
@@ -1962,11 +1955,6 @@ function renderLib() {
   if (t === 'env') cats.append(el('button', { class: 'chip', onclick: () => $('hdrIn').click() }, '＋ HDRI 파일…'));
   if (t === 'mine') cats.append(note('소재 탭에서 [내 소재에 저장]을 누르면 여기에 모입니다. 이 브라우저에 보관됩니다.'));
   const grid = $('libgrid'); grid.innerHTML = ''; grid.classList.toggle('wide', t === 'env');
-  if (t === 'env' && LIB.cat.env.startsWith('ph:') && !ENV.phList?.[LIB.cat.env.slice(3)]) {
-    grid.append(el('div', { class: 'empty', style: 'grid-column:1/-1' }, 'Poly Haven 무료 HDRI 목록 불러오는 중…'));
-    const want = LIB.cat.env; polyHavenList(want.slice(3)).then(() => { if (LIB.tab === 'env' && LIB.cat.env === want) renderLib(); }).catch(e => { grid.innerHTML = ''; grid.append(el('div', { class: 'empty', style: 'grid-column:1/-1' }, `온라인 HDRI 목록을 불러오지 못했습니다 (${e.message}). 인터넷 연결을 확인하거나 내장 스튜디오·HDRI 파일을 사용하세요.`)); });
-    return;
-  }
   let items = libEntries() || []; const q = LIB.q.trim().toLowerCase();
   if (t !== 'env' && LIB.cat[t] && LIB.cat[t] !== '전체') items = items.filter(i => i.cat === LIB.cat[t]);
   if (q) items = items.filter(i => (i.label + ' ' + (i.sub || '')).toLowerCase().includes(q));
@@ -1976,7 +1964,7 @@ function renderLib() {
     if (it.kind === 'mat') thumbInto(th, it.def());
     else if (it.kind === 'color') th.style.background = it.color;
     else th.style.backgroundImage = `url("${it.thumb}")`;
-    if (it.kind === 'env' && it.src === 'ph') th.append(el('span', { class: 'badge' }, 'HDRI'));
+    if (it.kind === 'env' && it.src === 'hdri') th.append(el('span', { class: 'badge' }, 'HDRI'));
     const on = it.kind === 'env' && ST.env.kind === it.src && ST.env.id === it.id;
     const tile = el('div', { class: 'tile' + (on ? ' on' : ''), draggable: 'true', title: it.kind === 'mat' ? `${it.label}${it.sub && it.sub !== it.label ? ' · ' + it.sub : ''}\n부품 위로 끌어다 놓거나, 부품을 선택하고 더블클릭` : it.kind === 'color' ? `${it.label} ${it.color}\n부품 위로 끌어다 놓으면 그 소재의 색이 바뀝니다` : `${it.label}\n클릭하면 환경으로 적용` }, th, el('span', {}, it.label));
     tile.addEventListener('dragstart', e => { DRAG = it; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', it.label); });
@@ -1991,7 +1979,7 @@ $('libtabs').addEventListener('click', e => { const b = e.target.closest('button
 $('libsearch').addEventListener('input', e => { LIB.q = e.target.value; renderLib(); });
 function setEnvFromItem(it) {
   pushUndo(); Object.assign(ST.env, { kind: it.src, id: it.id, name: it.name });
-  if (it.src === 'ph' && ST.env.bg !== 'env' && /outdoor|skies|indoor/.test(it.cat)) { ST.env.bg = 'env'; }
+  if (it.src === 'hdri' && ST.env.bg !== 'env') { ST.env.bg = 'env'; }
   applyEnv().then(() => { renderProj(); if (LIB.tab === 'env') renderLib(); toast(`환경: ${it.name}`); });
 }
 $('hdrIn').addEventListener('change', async e => {
@@ -2136,15 +2124,14 @@ $('texIn').addEventListener('change', async e => {
 /* ---------- 환경 ---------- */
 function updateEnvProps() { const E = ST.env; scene.environmentIntensity = E.intensity; scene.environmentRotation.set(0, E.rotation * DEG, 0); if (E.bg === 'env') { scene.backgroundIntensity = E.intensity; scene.backgroundRotation.set(0, E.rotation * DEG, 0); scene.backgroundBlurriness = E.blur; } markEnv(); scheduleSave(); }
 function tabEnv(b) {
-  const E = ST.env, thumb = E.kind === 'studio' ? studioThumb(E.id) : E.kind === 'custom' && E.custom ? envThumb(customEnvTex(E.custom), 256) : E.kind === 'user' ? ENV.user.find(u => u.id === E.id)?.thumb : ENV.phList ? Object.values(ENV.phList).flat().find(a => a.id === E.id)?.thumb : '';
+  const E = ST.env, thumb = E.kind === 'studio' ? studioThumb(E.id) : E.kind === 'custom' && E.custom ? envThumb(customEnvTex(E.custom), 256) : E.kind === 'user' ? ENV.user.find(u => u.id === E.id)?.thumb : E.kind === 'hdri' ? HDRIS.find(a => a.id === E.id)?.thumb : '';
   b.append(sec('환경 (HDRI)',
     el('div', { style: `height:96px;border-radius:8px;background:#202022 url("${thumb || ''}") center/cover;margin-bottom:6px;border:1px solid var(--bd2)` }),
     row('현재', el('b', { class: 'grow' }, E.name || E.id)),
     el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { LIB.tab = 'env'; showLib(true); renderLib(); } }, '라이브러리에서 고르기'), el('button', { class: 'btn sm', onclick: () => $('hdrIn').click() }, 'HDRI 파일 불러오기…')),
-    E.kind === 'ph' ? segRow('해상도', [['1k', '1K'], ['2k', '2K'], ['4k', '4K']], () => E.res || '1k', v => { E.res = v; applyEnv().then(renderProj); }) : null,
     slider('밝기', () => E.intensity, v => { E.intensity = v; updateEnvProps(); }, { min: 0, max: 4, step: .01 }),
     slider('회전 (°)', () => E.rotation, v => { E.rotation = v; updateEnvProps(); }, { min: -180, max: 180, step: 1 }),
-    note('반사 하이라이트가 원하는 위치에 오도록 환경을 회전하세요. 온라인 HDRI는 Poly Haven(CC0)에서 내려받습니다.')));
+    note('반사 하이라이트가 원하는 위치에 오도록 환경을 회전하세요. 사진 HDRI는 Poly Haven(CC0) 파일을 이 사이트에 함께 넣어 두었습니다.')));
   b.append(envEditor());
   const bg = sec('배경', segRow(null, [['env', '환경'], ['color', '색상'], ['gradient', '그라디언트'], ['transparent', '투명']], () => E.bg, v => { E.bg = v; applyEnv(); renderProj(); }));
   if (E.bg === 'env') bg.append(slider('배경 흐림', () => E.blur, v => { E.blur = v; updateEnvProps(); }, { min: 0, max: 1, step: .01 }));
@@ -2446,7 +2433,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]
 const MENUS = {
   file: [['새로 시작', 'newproj'], ['가져오기…', 'import', 'Ctrl+I'], ['K·Rhino 최근 작업 불러오기', 'rhino'], ['K·Rhino 열기 (새 탭)', 'rhinoopen'], ['데모 모델', 'demo'], '-', ['프로젝트 열기…', 'openproj', 'Ctrl+O'], ['프로젝트 저장', 'saveproj', 'Ctrl+S'], '-', ['스크린샷', 'shot', 'P'], ['렌더…', 'render', 'Ctrl+P']],
   edit: () => [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['소재 복사', 'copymat', 'Ctrl+C / Shift+클릭'], ['소재 붙여넣기 (연결)', 'pastemat', 'Ctrl+V / Shift+우클릭'], ['라벨 추가…', 'label'], '-', ['이동 도구', 'move', 'T', ST.moveTool], ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
-  env: () => [['하이라이트 지정', 'highlight'], '-', ...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['온라인 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'ph:studio'; showLib(true); renderLib(); }]],
+  env: () => [['하이라이트 지정', 'highlight'], '-', ...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['사진 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'hdri'; showLib(true); renderLib(); }]],
   cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
   render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거 켜기·끄기', 'denoise', '', ST.img.denoiseMode !== 'off']],
   view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['구도 가이드 바꾸기', 'guides', 'G'], ['스크린샷', 'shot', 'P']],

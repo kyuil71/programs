@@ -100,7 +100,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 #sweepdlg button{padding:4px 14px;border:1px solid var(--bd,#aaa);border-radius:4px;background:var(--ui,#eee);color:inherit;cursor:pointer}#sweepdlg button.pri{background:#2b6fd6;color:#fff;border-color:#2b6fd6}
 #fstoast{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9999;background:rgba(20,20,20,.86);color:#fff;font:600 14px system-ui,sans-serif;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s}#fstoast.show{opacity:1}
 </style>
-<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="importmap">{"imports":{"three":"../vendor/three-0.170.0/build/three.module.js","three/addons/":"../vendor/three-0.170.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="light">
 <div id="app">
@@ -524,7 +524,7 @@ function subdExtrudeFaces(o, faceIds, dist) {
    ========================================================= */
 let OC = null, _ocP = null;
 const KS = { state: 'idle', pct: 0, err: '' };
-const KERNEL_BASES = ['./', 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/'];
+const KERNEL_BASES = [new URL('../vendor/replicad-opencascadejs-1.2.1/', location.href).href];   // bundled in this repository (LGPL-2.1, see vendor/)
 async function fetchProgress(url) {
   const r = await fetch(url); if (!r.ok) throw new Error(r.status + ' ' + url);
   const total = +r.headers.get('content-length') || 23e6; if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
