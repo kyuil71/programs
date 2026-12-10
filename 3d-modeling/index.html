@@ -1355,7 +1355,7 @@ const selObjs = () => [...S.sel].map(getObj).filter(Boolean);
    RENDERER / SCENES
    ========================================================= */
 const wrap = $('vpwrap'), canvas = $('cv');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });   // ask for the discrete GPU
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 renderer.autoClear = false;
 const scene = new THREE.Scene(), ovScene = new THREE.Scene(), axScene = new THREE.Scene();
@@ -2082,7 +2082,7 @@ let _thumbR = null; const _thumbs = new Map();
 function matThumb(name) {
   if (_thumbs.has(name)) return _thumbs.get(name);
   try {
-    if (!_thumbR) { _thumbR = { r: new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }), sc: new THREE.Scene(), cam: new THREE.PerspectiveCamera(30, 1, .1, 100) }; _thumbR.r.setSize(96, 96); _thumbR.r.toneMapping = THREE.NeutralToneMapping; _thumbR.sc.environment = new THREE.PMREMGenerator(_thumbR.r).fromScene(new RoomEnvironment(), .04).texture; _thumbR.cam.position.set(0, 0, 4.2); _thumbR.sc.add(new THREE.DirectionalLight(0xffffff, 1.2)); _thumbR.geo = new THREE.SphereGeometry(1, 48, 32).toNonIndexed(); _thumbR.geo.setAttribute('uv', new THREE.BufferAttribute(boxUV(_thumbR.geo.attributes.position.array, _thumbR.geo.attributes.normal.array), 2)); }
+    if (!_thumbR) { _thumbR = { r: new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }), sc: new THREE.Scene(), cam: new THREE.PerspectiveCamera(30, 1, .1, 100) }; _thumbR.r.setSize(96, 96); _thumbR.r.toneMapping = THREE.NeutralToneMapping; _thumbR.sc.environment = new THREE.PMREMGenerator(_thumbR.r).fromScene(new RoomEnvironment(), .04).texture; _thumbR.cam.position.set(0, 0, 4.2); _thumbR.sc.add(new THREE.DirectionalLight(0xffffff, 1.2)); _thumbR.geo = new THREE.SphereGeometry(1, 48, 32).toNonIndexed(); _thumbR.geo.setAttribute('uv', new THREE.BufferAttribute(boxUV(_thumbR.geo.attributes.position.array, _thumbR.geo.attributes.normal.array), 2)); }
     const T_ = _thumbR, fake = { mat: name, layer: 1, mo: { patScale: (MATS[name].patScale || 10) / 12 } }; const m = buildRenderMaterial(fake, {}); const mesh = new THREE.Mesh(T_.geo, m); T_.sc.add(mesh); T_.r.render(T_.sc, T_.cam); const url = T_.r.domElement.toDataURL(); T_.sc.remove(mesh); m.dispose(); _thumbs.set(name, url); return url;
   } catch (e) { _thumbs.set(name, ''); return ''; }
 }

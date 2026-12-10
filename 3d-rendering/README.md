@@ -25,7 +25,7 @@ K·Rhino 3D(`../3d-modeling`)에서 만든 모델을 받아 렌더링만 하는 
 - **턴테이블**: 360° 인터랙티브 뷰어(HTML), WebM 동영상, 프레임 PNG
 - 자동 저장, `.kshot.json` 프로젝트 파일
 
-PC 데스크톱 브라우저(Chrome·Edge, WebGL2 · AI 노이즈 제거는 WebGPU) 전용입니다.
+PC 데스크톱 브라우저(Chrome·Edge, WebGL2 · AI 노이즈 제거는 WebGPU) 전용입니다. 고성능(외장) GPU를 요청하고, 하단 상태 표시줄의 **GPU** 항목에서 실제로 쓰는 그래픽 카드와 바꾸는 방법을 볼 수 있습니다. 화면·최종 렌더·AI 가이드·렌더 패스가 GPU 연결 하나를 같이 써서 그래픽 메모리를 두 번 쓰지 않습니다.
 
 AI 노이즈 제거 코드와 Intel OIDN 모델 가중치는 `vendor/`에 함께 들어 있습니다 (MIT · Apache 2.0, 출처와 라이선스는 `vendor/README.md`).
 

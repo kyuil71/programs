@@ -271,7 +271,7 @@ function busy(on, txt = '', pct = null) { $('busy').style.display = on ? 'flex' 
 const ST = {
   parts: [], mats: {}, nextMat: 1, nextPart: 1, sel: null, model: null,
   env: { kind: 'studio', id: 'startup', name: '스타트업 스튜디오', intensity: 1, rotation: 0, bg: 'gradient', bgColor: '#c9cbcf', bgTop: '#e4e5e8', bgBottom: '#a9abb0', blur: 0, ground: 'contact', shadowOpacity: .7, shadowSoft: .45, floorColor: '#d6d7da', floorRough: .35, floorFade: .6 },
-  light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 2048, res: 1 },
+  light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 1024, res: 1 },
   cam: { focal: 50, dof: false, fStop: 4, focus: 300, blades: 6, locked: false, saved: [], cur: -1 },
   img: { w: 1920, h: 1080, lockAspect: true, fit: true, tone: 'agx', ev: 0, denoiseMode: navigator.gpu ? 'ai' : 'basic', aiQuality: 'balanced' },
   mode: PT ? 'pt' : 'raster', paused: false, tool: null, up: 'Z', unit: 'mm', quality: 'high',
@@ -281,7 +281,9 @@ const UNIT = { mm: 1, cm: 10, m: 1000, in: 25.4 };
 
 /* ---------- renderer / scene ---------- */
 const canvas = $('vp');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+/* one WebGL context for everything (viewport, final render, AI guide passes, render passes): asks the browser for the discrete / high-performance GPU.
+   No MSAA on the main canvas — the path tracer anti-aliases itself and a 4K MSAA framebuffer alone costs ~250 MB of video memory. */
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.AgXToneMapping;
@@ -302,7 +304,7 @@ if (PT) {
   try {
     pt = new PT.WebGLPathTracer(renderer);
     pt.tiles.set(1, 1); pt.dynamicLowRes = true; pt.lowResScale = .3; pt.minSamples = 2; pt.renderDelay = 40; pt.fadeDuration = 220;
-    pt.textureSize.set(1024, 1024); pt.renderScale = 1;
+    pt.textureSize.set(512, 512); pt.renderScale = 1;
   } catch (e) { console.warn(e); pt = null; ST.mode = 'raster'; }
 }
 let denoiseMat = null;
@@ -316,13 +318,34 @@ if (PT && pt) {
   };
 }
 const RT = { t0: performance.now(), samples: 0, need: true, sceneDirty: true, matDirty: false, envDirty: true, lightDirty: false, camDirty: false };
-function resetTimer() { RT.t0 = performance.now(); if (typeof aiInvalidate === 'function') aiInvalidate(); }
+function resetTimer() { RT.t0 = performance.now(); RT.needsDraw = true; if (typeof aiInvalidate === 'function') aiInvalidate(); }
 function markScene() { RT.sceneDirty = true; resetTimer(); }
 function markMats() { RT.matDirty = true; resetTimer(); }
 function markEnv() { RT.envDirty = true; resetTimer(); }
 function markLights() { RT.lightDirty = true; resetTimer(); }
 function markCam() { RT.camDirty = true; resetTimer(); }
 
+/* render a scene into a target of the main context and read it back as a top-down canvas (linear, no tone mapping) */
+function renderRT(sc, cam, W, H, clearHex = 0x000000, clearA = 0, samples = 4) {
+  const rt = new THREE.WebGLRenderTarget(W, H, { samples, type: THREE.UnsignedByteType });
+  const prev = { rt: renderer.getRenderTarget(), cc: renderer.getClearColor(new THREE.Color()), ca: renderer.getClearAlpha(), ac: renderer.autoClear };
+  try {
+    renderer.setRenderTarget(rt); renderer.setClearColor(clearHex, clearA); renderer.autoClear = true; renderer.clear(); renderer.render(sc, cam);
+    const px = new Uint8Array(W * H * 4); renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'), img = g.createImageData(W, H), row = W * 4;
+    for (let y = 0; y < H; y++) img.data.set(px.subarray((H - 1 - y) * row, (H - y) * row), y * row);
+    g.putImageData(img, 0, 0); return cv;
+  } finally { renderer.setRenderTarget(prev.rt); renderer.setClearColor(prev.cc, prev.ca); renderer.autoClear = prev.ac; rt.dispose(); }
+}
+/* path-tracer texture atlas: only as large as the biggest texture in the scene (procedural patterns are 512 px) — every
+   material texture is copied into one array layer of this size, so 2048 instead of 512 costs 16× the video memory */
+function atlasSize(limit) {
+  let m = 256;
+  const look = t => { const im = t && t.image; if (im && im.width) m = Math.max(m, im.width, im.height); };
+  for (const k of Object.keys(TM)) for (const s of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) look(TM[k][s]);
+  if (typeof _labelTex !== 'undefined') for (const t of _labelTex.values()) look(t);
+  return Math.min(limit, 2 ** Math.ceil(Math.log2(m)));
+}
 /* =========================================================
    MATERIAL LIBRARY (same preset names as K·Rhino, so .k3d.json materials map 1:1)
    ========================================================= */
@@ -990,6 +1013,7 @@ function rebuildGround() {
    ========================================================= */
 let selObj = null;
 function selOverlay() {
+  RT.needsDraw = true;
   if (selObj) { overlay.remove(selObj); selObj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); selObj = null; }
   const p = ST.parts.find(x => x.id === ST.sel); if (!p || !p.visible) return;
   const g = new THREE.Group(); g.matrixAutoUpdate = false;
@@ -1201,7 +1225,7 @@ function pick(cx, cy) {
 }
 const PD = { x: 0, y: 0, moved: false, btn: -1 };
 canvas.addEventListener('pointerdown', e => { PD.x = e.clientX; PD.y = e.clientY; PD.moved = false; PD.btn = e.button; PD.gizmo = !!(tc.enabled && tc.axis); hideCtx(); hideMenu(); });
-canvas.addEventListener('pointermove', e => { if (PD.btn >= 0 && Math.hypot(e.clientX - PD.x, e.clientY - PD.y) > 4) PD.moved = true; });
+canvas.addEventListener('pointermove', e => { if (tc.enabled) RT.needsDraw = true; if (PD.btn >= 0 && Math.hypot(e.clientX - PD.x, e.clientY - PD.y) > 4) PD.moved = true; });
 canvas.addEventListener('pointerup', e => {
   const b = PD.btn; PD.btn = -1; if (PD.moved || b !== 0 || PD.gizmo) return;
   const h = pick(e.clientX, e.clientY);
@@ -1254,7 +1278,8 @@ window.addEventListener('drop', e => { if (e.dataTransfer.files?.length && !vpw.
    VIEWPORT LAYOUT / LOOP
    ========================================================= */
 let _vpSize = '';
-function layoutViewport() {
+function layoutViewport(force) {
+  if (RENDERING && !force) return;   // the final render has borrowed the canvas
   const r = vpw.getBoundingClientRect(); let w = Math.max(50, r.width), h = Math.max(50, r.height);
   if (ST.img.fit) { const a = ST.img.w / ST.img.h; if (w / h > a) w = h * a; else h = w / a; }
   w = Math.floor(w); h = Math.floor(h);
@@ -1278,12 +1303,21 @@ function hud() {
   } else { $('st-samp').textContent = '미리보기'; HUD.textContent = `성능 모드 · ${W}×${H}px`; }
 }
 let RENDERING = false;
-function frame() {
+let _lastT = 0, _slow = 0;
+function frame(now = performance.now()) {
   requestAnimationFrame(frame);
   processThumbs();
   if (RENDERING) return;
+  const dt = now - _lastT; _lastT = now;
+  const dirty = RT.sceneDirty || RT.matDirty || RT.envDirty || RT.lightDirty || RT.camDirty;
   if (ST.mode === 'pt' && pt && !ST.dragging) {
     try {
+      /* converged and nothing changed: leave the canvas as it is — the GPU goes idle (KeyShot does the same) */
+      const converged = ST.paused || pt.samples >= ST.light.maxSamples, due = !dirty && aiDue();
+      if (converged && !dirty && !RT.needsDraw && !due) { hud(); return; }
+      if (dirty && (RT.sceneDirty || RT.matDirty)) { const ts = atlasSize(1024); if (pt.textureSize.x !== ts) { pt.textureSize.set(ts, ts); RT.matDirty = true; } }
+      /* adaptive tiles: a slow GPU renders the frame in pieces so the UI stays responsive and Windows does not reset the driver */
+      if (!converged && dt > 0 && dt < 2000) { if (dt > 90) _slow++; else if (dt < 28) _slow--; if (_slow > 15 && pt.tiles.x < 4) { pt.tiles.addScalar(1); _slow = 0; } else if (_slow < -90 && pt.tiles.x > 1) { pt.tiles.subScalar(1); _slow = 0; } }
       if (RT.sceneDirty) { pt.setScene(scene, camera); RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false; resetTimer(); }
       else {
         if (RT.matDirty) { pt.updateMaterials(); RT.matDirty = false; }
@@ -1291,17 +1325,19 @@ function frame() {
         if (RT.lightDirty) { pt.updateLights(); RT.lightDirty = false; }
         if (RT.camDirty) { pt.updateCamera(); RT.camDirty = false; }
       }
-      pt.pausePathTracing = ST.paused || pt.samples >= ST.light.maxSamples;
-      const due = aiDue(), showAI = aiOn() && AI.valid;
+      pt.pausePathTracing = converged;
+      const showAI = aiOn() && AI.valid;
       pt.renderToCanvas = !showAI || due;
       pt.renderSample();
       if (due) aiCapture();
       if (showAI) aiDraw();
     } catch (e) { console.error(e); toast('패스 트레이서 오류 — 성능 모드로 전환합니다: ' + e.message, 5000); ST.mode = 'raster'; syncToolbar(); }
   } else {
+    if (!dirty && !RT.needsDraw && !ST.dragging) { hud(); return; }
     RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false;
     renderer.render(scene, camera);
   }
+  RT.needsDraw = false;
   drawOverlay(); hud();
 }
 function setMode(m) { if (m === 'pt' && !pt) return toast('이 브라우저에서는 패스 트레이서를 쓸 수 없습니다 (WebGL2 필요).'); ST.mode = m; markScene(); syncToolbar(); renderProj(); scheduleSave(); }
@@ -1321,15 +1357,18 @@ function applyImage() {
    ========================================================= */
 const RJ = { cancel: false };
 async function runRender(o) {
-  if (!PT) { toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.'); return null; }
+  if (!PT || !pt) { toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.'); return null; }
   if (!ST.parts.length) { toast('먼저 모델을 불러오세요.'); return null; }
+  if (RENDERING) { toast('이미 렌더 중입니다.'); return null; }
+  const maxDim = renderer.capabilities.maxTextureSize || 8192;
+  if (o.w > maxDim || o.h > maxDim) { toast(`이 그래픽 카드가 만들 수 있는 최대 크기는 ${maxDim}px입니다. 배율이나 해상도를 낮추세요.`, 6000); return null; }
   const W = o.w, H = o.h; RENDERING = true; RJ.cancel = false;
   let os = null, rec = null; const prevBg = scene.background, t0 = performance.now();
   renderModal(o, null, o.queue ? `렌더 큐 ${o.queue.i + 1}/${o.queue.n} — ${o.name}` : null);
   try {
     if (o.alpha) scene.background = null;
     os = makeOffscreen(W, H, o);
-    const wrap = document.querySelector('#mbody .rprev'); os.cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.cv);
+    const wrap = document.querySelector('#mbody .rprev'); os.preview.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.preview);
     $('rj-st').textContent = '장면 준비 중 (BVH 생성)…'; await raf();
     os.p2.setScene(scene, os.cam2);
     const timeMode = o.limit === 'time', goal = timeMode ? o.seconds * 1000 : o.samples; let last = 0;
@@ -1338,13 +1377,13 @@ async function runRender(o) {
       os.p2.renderSample();
       const now = performance.now();
       if (now - last > 250) { last = now; const s = os.p2.samples, el = (now - t0) / 1000, frac = timeMode ? el * 1000 / goal : s / goal, eta = frac > .005 ? el / frac * (1 - frac) : 0;
-        $('rj-bar').style.width = (Math.min(1, frac) * 100).toFixed(1) + '%'; $('rj-st').textContent = `${Math.floor(s)}${timeMode ? '' : ' / ' + goal} 샘플 · ${el.toFixed(0)}초 경과${eta ? ' · 약 ' + Math.ceil(eta) + '초 남음' : ''}`; await raf(); }
+        os.showPreview(); $('rj-bar').style.width = (Math.min(1, frac) * 100).toFixed(1) + '%'; $('rj-st').textContent = `${Math.floor(s)}${timeMode ? '' : ' / ' + goal} 샘플 · ${el.toFixed(0)}초 경과${eta ? ' · 약 ' + Math.ceil(eta) + '초 남음' : ''}`; await raf(); }
     }
     if (os.p2.samples < 1) throw new Error(RJ.cancel ? '취소됨' : '샘플을 렌더하지 못했습니다');
     os.finalize();
     let src = os.cv;
     if (o.denoise === 'ai') { $('rj-st').textContent = 'AI 노이즈 제거 중 (Intel OIDN)…'; await raf();
-      try { const d = await aiDenoiseImage(os.cv, os.cam2, !!o.alpha); if (d) { src = d; const wrap2 = document.querySelector('#mbody .rprev'); if (wrap2) { d.style.cssText = os.cv.style.cssText; wrap2.innerHTML = ''; wrap2.append(d); } } }
+      try { const d = await aiDenoiseImage(os.cv, os.cam2, !!o.alpha); if (d) { src = d; const g = os.preview.getContext('2d'); g.clearRect(0, 0, os.preview.width, os.preview.height); g.drawImage(d, 0, 0, os.preview.width, os.preview.height); } }
       catch (e) { aiFail(e); os.finalizeBasic(); src = os.cv; } }
     const out = postProcess(src), type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
     if (o.format === 'jpg') { const g = out.getContext('2d'); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); }
@@ -1361,8 +1400,8 @@ async function runRender(o) {
 }
 function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 async function screenshot() {
-  ST.noOverlay = true; helperG.visible = false; tc.getHelper().visible = false; await raf(); await raf();
-  const out = postProcess(canvas); ST.noOverlay = false; helperG.visible = true; syncMoveTool();
+  ST.noOverlay = true; helperG.visible = false; tc.getHelper().visible = false; RT.needsDraw = true; await raf(); await raf();
+  const out = postProcess(canvas); ST.noOverlay = false; helperG.visible = true; syncMoveTool(); RT.needsDraw = true;
   const b = await canvasBlob(out), n = `${(ST.model?.name || 'kshot').replace(/[^\w가-힣 .-]/g, '_')} 스크린샷.png`; download(URL.createObjectURL(b), n); toast('스크린샷을 저장했습니다.');
 }
 
@@ -1502,6 +1541,7 @@ function placeAux() { buildLights(); }
 function updateLight(L) { const l = auxG.children.find(c => c.userData.lid === L.id); if (!l) return buildLights(); placeLight(l, L, modelSphere()); markLights(); lightHelpers(); }
 const helperG = new THREE.Group(); overlay.add(helperG);
 function lightHelpers() {
+  RT.needsDraw = true;
   helperG.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); helperG.clear();
   if (ST.ptab !== 'light') return;
   for (const l of auxG.children) { if (!l.isLight || !l.visible) continue; let h;
@@ -1558,10 +1598,9 @@ const canvasBlob = (cv, type = 'image/png', q = .95) => new Promise(res => cv.to
 const PASSES = { mask: '알파 마스크', clown: '클라운 (부품 ID)', matid: '소재 ID', depth: '깊이', normal: '노멀' };
 function idColor(i) { const h = (i * 0.61803398875) % 1; return new THREE.Color().setHSL(h, .75, .55); }
 async function renderPasses(W, H, cam, list, baseName) {
-  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
   const out = [], save = ST.parts.map(p => p.mesh.material), vis = { g: groundG.visible, a: auxG.visible }, bg = scene.background, env = scene.environment;
   const labels = []; ST.parts.forEach(p => p.mesh.children.forEach(c => { if (c.userData.label) { labels.push([c, c.visible]); c.visible = false; } }));
-  groundG.visible = false; scene.background = null; scene.environment = null;
+  groundG.visible = false; auxG.visible = false; scene.background = null; scene.environment = null;
   const s = modelSphere(), dc = cam.position.distanceTo(s.center), near = Math.max(.01, dc - s.radius), far = dc + s.radius;
   const keys = Object.keys(ST.mats);
   try {
@@ -1574,47 +1613,51 @@ async function renderPasses(W, H, cam, list, baseName) {
         else if (k === 'normal') m = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
         else m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { n: { value: near }, f: { value: far } }, vertexShader: 'varying float vz; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vz = -mv.z; gl_Position = projectionMatrix * mv; }', fragmentShader: 'uniform float n, f; varying float vz; void main(){ float d = 1. - clamp((vz - n) / (f - n), 0., 1.); gl_FragColor = vec4(vec3(d), 1.); }' });
         p.mesh.material = m; mats.push(m); });
-      r.setClearColor(0x000000, k === 'mask' || k === 'depth' ? 1 : 0); r.clear(); r.render(scene, cam);
-      out.push({ name: `${baseName}_${k}.png`, blob: await canvasBlob(r.domElement) }); mats.forEach(m => m.dispose());
+      const cv = renderRT(scene, cam, W, H, 0x000000, k === 'mask' || k === 'depth' ? 1 : 0);
+      out.push({ name: `${baseName}_${k}.png`, blob: await canvasBlob(cv) }); mats.forEach(m => m.dispose());
     }
   } finally {
-    ST.parts.forEach((p, i) => p.mesh.material = save[i]); labels.forEach(([c, v]) => c.visible = v); groundG.visible = vis.g; scene.background = bg; scene.environment = env;
-    r.dispose(); r.forceContextLoss();
+    ST.parts.forEach((p, i) => p.mesh.material = save[i]); labels.forEach(([c, v]) => c.visible = v); groundG.visible = vis.g; auxG.visible = vis.a; scene.background = bg; scene.environment = env;
   }
   return out;
 }
 
-/* ---------- offscreen path tracer shared by final render, queue and animation ---------- */
+/* ---------- final render / queue / animation borrow the viewport's renderer and path tracer:
+   no second WebGL context, no second copy of the geometry BVH and textures in video memory ---------- */
 function makeOffscreen(W, H, o) {
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  const r2 = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: true, preserveDrawingBuffer: true });
-  r2.setPixelRatio(1); r2.setSize(W, H, false); r2.outputColorSpace = THREE.SRGBColorSpace; r2.toneMapping = renderer.toneMapping; r2.toneMappingExposure = renderer.toneMappingExposure; r2.setClearColor(0, 0);
+  const sv = { pr: renderer.getPixelRatio(), cb: pt.renderToCanvasCallback, tiles: pt.tiles.clone(), dyn: pt.dynamicLowRes, minS: pt.minSamples, delay: pt.renderDelay, fade: pt.fadeDuration, tex: pt.textureSize.clone(), rtc: pt.renderToCanvas, ras: pt.rasterizeScene, pause: pt.pausePathTracing };
+  renderer.setPixelRatio(1); renderer.setSize(W, H, false);
   const cam2 = camera.clone(); cam2.aspect = W / H; cam2.setFocalLength(ST.cam.focal); cam2.updateProjectionMatrix();
-  const p2 = new PT.WebGLPathTracer(r2);
-  p2.bounces = ST.light.bounces; p2.transmissiveBounces = ST.light.transBounces; p2.filterGlossyFactor = ST.light.filterGlossy;
-  p2.minSamples = 1; p2.renderDelay = 0; p2.fadeDuration = 0; p2.dynamicLowRes = false; p2.rasterizeScene = false; p2.textureSize.set(2048, 2048);
-  const tiles = Math.max(1, Math.ceil(Math.sqrt(W * H / (1280 * 720)))); p2.tiles.set(tiles, tiles);
+  pt.bounces = ST.light.bounces; pt.transmissiveBounces = ST.light.transBounces; pt.filterGlossyFactor = ST.light.filterGlossy;
+  pt.minSamples = 1; pt.renderDelay = 0; pt.fadeDuration = 0; pt.dynamicLowRes = false; pt.rasterizeScene = false; pt.renderToCanvas = true; pt.pausePathTracing = false;
+  const ts = atlasSize(2048); pt.textureSize.set(ts, ts);
+  const tiles = Math.max(1, Math.ceil(Math.sqrt(W * H / (640 * 360)))); pt.tiles.set(tiles, tiles);   // small tiles: no GPU watchdog time-outs on big frames
   const st = { final: false, dn: null };
-  if (o.denoise) { st.dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: true }); st.dn.sigma = 4; st.dn.kSigma = 1; st.dn.threshold = .02; }
-  const prevCb = p2.renderToCanvasCallback;
-  p2.renderToCanvasCallback = (target, r, quad) => { if (st.dn && st.final) { st.dn.map = target.texture; const m = quad.material; quad.material = st.dn; quad.render(r); quad.material = m; } else prevCb(target, r, quad); };
-  const finalize = () => { st.final = o.denoise === 'basic' || o.denoise === true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
-  const finalizeBasic = () => { st.final = true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
-  const dispose = () => { try { st.dn && st.dn.dispose(); } catch (e) { } try { p2.dispose(); } catch (e) { } try { r2.dispose(); r2.forceContextLoss(); } catch (e) { } };
-  return { cv, r2, p2, cam2, finalize, finalizeBasic, dispose };
+  if (o.denoise === 'basic' || o.denoise === true || o.denoise === 'ai') { st.dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: renderer.getContextAttributes().premultipliedAlpha }); st.dn.sigma = 4; st.dn.kSigma = 1; st.dn.threshold = .02; }
+  pt.renderToCanvasCallback = (target, r, quad) => { const a = r.autoClear; r.autoClear = false; if (st.dn && st.final) { st.dn.map = target.texture; const m = quad.material; quad.material = st.dn; quad.render(r); quad.material = m; } else quad.render(r); r.autoClear = a; };
+  const finalize = () => { st.final = o.denoise === 'basic' || o.denoise === true; pt.pausePathTracing = true; pt.renderSample(); st.final = false; pt.pausePathTracing = false; };
+  const finalizeBasic = () => { st.final = true; pt.pausePathTracing = true; pt.renderSample(); st.final = false; pt.pausePathTracing = false; };
+  const preview = document.createElement('canvas'), ps = Math.min(1, 860 / W, 560 / H); preview.width = Math.max(1, Math.round(W * ps)); preview.height = Math.max(1, Math.round(H * ps));
+  const showPreview = () => { try { const g = preview.getContext('2d'); g.clearRect(0, 0, preview.width, preview.height); g.drawImage(renderer.domElement, 0, 0, preview.width, preview.height); } catch (e) { } };
+  let gone = false;
+  const dispose = () => { if (gone) return; gone = true;
+    try { st.dn && st.dn.dispose(); } catch (e) { }
+    pt.renderToCanvasCallback = sv.cb; pt.tiles.copy(sv.tiles); pt.dynamicLowRes = sv.dyn; pt.minSamples = sv.minS; pt.renderDelay = sv.delay; pt.fadeDuration = sv.fade; pt.textureSize.copy(sv.tex); pt.renderToCanvas = sv.rtc; pt.rasterizeScene = sv.ras; pt.pausePathTracing = sv.pause;
+    renderer.setPixelRatio(sv.pr); _vpSize = ''; layoutViewport(true); markScene(); };
+  return { cv: renderer.domElement, p2: pt, cam2, finalize, finalizeBasic, dispose, preview, showPreview };
 }
-
 /* ---------- turntable animation → interactive 360° viewer (KeyShotXR style), WebM video, or frames ---------- */
 const AO = { frames: 72, fps: 30, degrees: 360, spf: 16, scale: .5, dir: 1, format: 'xr', denoise: navigator.gpu ? 'ai' : 'basic' };
 async function runAnimation(o) {
-  if (!PT) return toast('패스 트레이서가 없어 애니메이션을 렌더할 수 없습니다.');
+  if (!PT || !pt) return toast('패스 트레이서가 없어 애니메이션을 렌더할 수 없습니다.');
   if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  if (RENDERING) return toast('이미 렌더 중입니다.');
   const W = Math.max(16, Math.round(ST.img.w * o.scale / 2) * 2), H = Math.max(16, Math.round(ST.img.h * o.scale / 2) * 2);
   RENDERING = true; RJ.cancel = false; const t0 = performance.now(); let os = null, enc = null, muxer = null, target = null; const frames = [], files = [];
   const prevBg = scene.background; if (ST.env.bg === 'transparent' && o.format !== 'webm') scene.background = null;
   renderModal({ w: W, h: H }, null, `턴테이블 렌더 — ${o.frames}프레임`);
   try {
-    os = makeOffscreen(W, H, o); const wrap = document.querySelector('#mbody .rprev'); os.cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.cv);
+    os = makeOffscreen(W, H, o); const wrap = document.querySelector('#mbody .rprev'); os.preview.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.preview);
     if (o.format === 'webm') {
       if (!('VideoEncoder' in window)) throw new Error('이 브라우저는 영상 인코딩(WebCodecs)을 지원하지 않습니다. 360° 뷰어나 프레임 형식을 선택하세요.');
       const WM = await import(new URL('../vendor/webm-muxer-5.1.4/webm-muxer.mjs', location.href).href);
@@ -1629,11 +1672,11 @@ async function runAnimation(o) {
       const a = o.dir * (o.degrees * DEG) * i / (o.degrees >= 360 ? o.frames : Math.max(1, o.frames - 1));
       os.cam2.position.copy(tgt).add(off0.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a)); os.cam2.lookAt(tgt); os.cam2.updateMatrixWorld(); os.p2.updateCamera();
       let last = 0;
-      while (os.p2.samples < o.spf && !RJ.cancel) { os.p2.renderSample(); const now = performance.now(); if (now - last > 200) { last = now; const done = i + os.p2.samples / o.spf, el = (now - t0) / 1000; $('rj-bar').style.width = (done / o.frames * 100).toFixed(1) + '%'; $('rj-st').textContent = `프레임 ${i + 1} / ${o.frames} · ${el.toFixed(0)}초 경과 · 약 ${Math.ceil(el / Math.max(done, .01) * (o.frames - done))}초 남음`; await raf(); } }
+      while (os.p2.samples < o.spf && !RJ.cancel) { os.p2.renderSample(); const now = performance.now(); if (now - last > 200) { last = now; const done = i + os.p2.samples / o.spf, el = (now - t0) / 1000; os.showPreview(); $('rj-bar').style.width = (done / o.frames * 100).toFixed(1) + '%'; $('rj-st').textContent = `프레임 ${i + 1} / ${o.frames} · ${el.toFixed(0)}초 경과 · 약 ${Math.ceil(el / Math.max(done, .01) * (o.frames - done))}초 남음`; await raf(); } }
       if (RJ.cancel) break;
       os.finalize(); let fsrc = os.cv;
       if (o.denoise === 'ai') { try { const d = await aiDenoiseImage(os.cv, os.cam2, !scene.background); if (d) fsrc = d; } catch (e) { aiFail(e); o.denoise = 'basic'; os.finalizeBasic(); } }
-      const fc = postProcess(fsrc);
+      const fc = postProcess(fsrc); { const g = os.preview.getContext('2d'); g.drawImage(fc, 0, 0, os.preview.width, os.preview.height); }
       if (o.format === 'xr') frames.push(scene.background ? fc.toDataURL('image/jpeg', .88) : fc.toDataURL('image/webp', .9));
       else if (o.format === 'frames') files.push({ name: `frame_${String(i).padStart(4, '0')}.png`, blob: await canvasBlob(fc) });
       else { const vf = new VideoFrame(fc, { timestamp: Math.round(i * 1e6 / o.fps), duration: Math.round(1e6 / o.fps) }); enc.encode(vf, { keyFrame: i % (o.fps * 2) === 0 }); vf.close(); while (enc.encodeQueueSize > 4) await raf(); }
@@ -1672,6 +1715,7 @@ tc.addEventListener('dragging-changed', e => {
 });
 tc.addEventListener('objectChange', () => { resetTimer(); });
 function syncMoveTool() {
+  RT.needsDraw = true;
   const p = ST.parts.find(x => x.id === ST.sel), on = ST.moveTool && p && p.visible;
   if (on) { tc.attach(p.mesh); tc.enabled = true; tc.getHelper().visible = true; } else { tc.detach(); tc.enabled = false; tc.getHelper().visible = false; }
   $('tb-move').classList.toggle('on', ST.moveTool);
@@ -1788,14 +1832,9 @@ async function aiDenoiser() {
   return AI.p;
 }
 /* noise-free guide passes rendered with the same camera: albedo (linear base colour) and view-space normals */
-let auxR = null;
-function auxRenderer(W, H) {
-  if (!auxR) { auxR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); auxR.setPixelRatio(1); auxR.toneMapping = THREE.NoToneMapping; auxR.outputColorSpace = THREE.LinearSRGBColorSpace; }
-  auxR.setSize(W, H, false); return auxR;
-}
 function copyCanvas(src) { const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); return c; }
 function renderAux(W, H, cam) {
-  const r = auxRenderer(W, H), swaps = [], made = [];
+  const swaps = [], made = [];
   const meshes = []; modelRoot.traverseVisible(o => { if (o.isMesh) meshes.push(o); }); groundG.traverseVisible(o => { if (o.isMesh) meshes.push(o); });
   const prevBg = scene.background, prevEnv = scene.environment, aux = auxG.visible;
   try {
@@ -1807,10 +1846,10 @@ function renderAux(W, H, cam) {
       swaps.push([o, m]); made.push(b); o.material = b;
     }
     auxG.visible = false; scene.environment = null;
-    r.setClearColor(0x000000, 0); r.render(scene, cam); const albedo = copyCanvas(r.domElement);
+    const albedo = renderRT(scene, cam, W, H, 0x000000, 0);   // main context, offscreen target: no extra GPU memory
     const nm = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide }); made.push(nm);
     for (const [o, m] of swaps) o.material = o.material.transparent && o.material.opacity < .5 ? o.material : nm;
-    scene.background = null; r.setClearColor(0x808080, 1); r.render(scene, cam); const normal = copyCanvas(r.domElement);
+    scene.background = null; const normal = renderRT(scene, cam, W, H, 0x808080, 1);
     return { albedo, normal };
   } finally { for (const [o, m] of swaps) o.material = m; made.forEach(m => m.dispose()); scene.background = prevBg; scene.environment = prevEnv; auxG.visible = aux; }
 }
@@ -1847,7 +1886,7 @@ function aiCapture() {
   createImageBitmap(renderer.domElement).then(async bmp => {
     try { const cv = await aiDenoiseImage(bmp, camera, ST.env.bg === 'transparent'); if (!cv || gen !== AI.gen) return;
       if (AI.tex) AI.tex.dispose(); AI.tex = new THREE.CanvasTexture(cv); AI.tex.colorSpace = THREE.SRGBColorSpace; AI.tex.minFilter = AI.tex.magFilter = THREE.LinearFilter; AI.tex.generateMipmaps = false;
-      aiQuad.m.map = AI.tex; aiQuad.m.needsUpdate = true; AI.valid = true; AI.at = s; }
+      aiQuad.m.map = AI.tex; aiQuad.m.needsUpdate = true; AI.valid = true; AI.at = s; RT.needsDraw = true; }
     catch (e) { if (gen === AI.gen || AI.failed) aiFail(e); }
     finally { AI.busy = false; bmp.close(); }
   }).catch(e => { AI.busy = false; aiFail(e); });
@@ -1902,7 +1941,7 @@ function processThumbs() {
   if (!TH.q.length) return;
   try {
     if (!TH.r) {
-      const r = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true }); r.setSize(120, 120); r.setPixelRatio(1); r.toneMapping = THREE.AgXToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+      const r = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' }); r.setSize(120, 120); r.setPixelRatio(1); r.toneMapping = THREE.AgXToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
       const sc = new THREE.Scene(); sc.environment = studioTexture(studioById('startup'), 512); sc.background = new THREE.Color('#2b2b2e');
       const cam = new THREE.PerspectiveCamera(26, 1, 1, 1000); cam.position.set(0, 18, 150); cam.lookAt(0, 0, 0);
       const g = prepGeo(new THREE.SphereGeometry(30, 64, 40)); const ball = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial()); sc.add(ball);
@@ -2424,7 +2463,7 @@ const CMD = {
   togglelib: () => showLib($('main').classList.contains('nolib')), toggleproj: () => showProj($('main').classList.contains('noproj')),
   help: () => showHelp(), hidesel: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); }, showall: () => setVisible(ST.parts, true), isolate: () => isolateSel(),
   envhdr: () => $('hdrIn').click(), rhinoopen: () => window.open('../3d-modeling/', '_blank'),
-  anim: () => openAnimDialog(), queue: () => { ST.ptab = 'studio'; showProj(true); renderProj(); }, move: () => setMoveTool(!ST.moveTool), highlight: () => setTool(ST.tool === 'highlight' ? null : 'highlight'),
+  anim: () => openAnimDialog(), gpuinfo: () => showGPU(), queue: () => { ST.ptab = 'studio'; showProj(true); renderProj(); }, move: () => setMoveTool(!ST.moveTool), highlight: () => setTool(ST.tool === 'highlight' ? null : 'highlight'),
   guides: () => { const o = ['none', 'thirds', 'golden', 'center', 'diag']; ST.guide = o[(o.indexOf(ST.guide) + 1) % o.length]; drawGuides(); syncToolbar(); toast('구도 가이드: ' + { none: '없음', thirds: '3분할', golden: '황금비', center: '중앙', diag: '대각선' }[ST.guide]); scheduleSave(); },
   label: () => { if (!ST.sel) return toast('라벨을 붙일 부품을 먼저 선택하세요 — 또는 이미지 파일을 부품 위로 끌어다 놓으세요.'); pickLabelImage(); },
   copymat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) copyMaterial(p); else toast('부품을 선택하세요.'); }, pastemat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) pasteMaterial(p); else toast('부품을 선택하세요.'); },
@@ -2437,7 +2476,7 @@ const MENUS = {
   cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
   render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거 켜기·끄기', 'denoise', '', ST.img.denoiseMode !== 'off']],
   view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['구도 가이드 바꾸기', 'guides', 'G'], ['스크린샷', 'shot', 'P']],
-  help: [['사용법 · 단축키', 'help'], ['K·Rhino 열기', 'rhinoopen']],
+  help: [['사용법 · 단축키', 'help'], ['그래픽 카드 (GPU) 정보', 'gpuinfo'], ['K·Rhino 열기', 'rhinoopen']],
 };
 function hideMenu() { $('menu').style.display = 'none'; document.querySelectorAll('#menubar .mi').forEach(m => m.classList.remove('on')); }
 function openMenu(mi) {
@@ -2496,7 +2535,29 @@ $('projIn').addEventListener('change', async e => { const f = e.target.files[0];
 /* =========================================================
    INIT
    ========================================================= */
-canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); toast('그래픽 메모리가 부족해 화면이 멈췄습니다. 페이지를 새로 고치세요 — 작업은 자동 저장되어 있습니다.', 10000); });
+/* ---------- graphics card: which GPU the browser gave us, and recovery when the driver drops the context ---------- */
+const GPU = (() => { const gl = renderer.getContext(); let name = ''; try { const ext = gl.getExtension('WEBGL_debug_renderer_info'); name = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch (e) { }
+  name = String(name || '알 수 없음').replace(/^ANGLE \((.*)\)$/, '$1').replace(/ Direct3D.*$/i, '').replace(/ \(0x[0-9a-f]+\)/ig, '').replace(/^(NVIDIA|AMD|Intel|Google Inc\.?[^,]*), /i, '').trim();
+  const sw = /swiftshader|llvmpipe|basic render|software|microsoft basic/i.test(name), igpu = !sw && /intel|uhd|iris|hd graphics|radeon\(tm\) graphics|radeon graphics|vega \d+ graphics|apple m\d/i.test(name) && !/arc a|rtx|gtx|quadro|radeon rx|radeon pro/i.test(name);
+  return { name, sw, igpu, kind: sw ? 'software' : igpu ? 'integrated' : 'discrete', maxTex: renderer.capabilities.maxTextureSize }; })();
+function showGPU() {
+  const advice = GPU.sw ? '<p><b style="color:#ff6b6b">브라우저가 그래픽 카드를 쓰지 않고 CPU로 그리고 있습니다.</b> 이 상태에서는 매우 느리고 메모리 부족 오류가 납니다.</p><ol><li>Chrome·Edge 주소창에 <code>chrome://settings/system</code>(Edge는 <code>edge://settings/system</code>)을 열어 <b>가능한 경우 그래픽 가속 사용</b>을 켜고 브라우저를 다시 시작하세요.</li><li>그래도 같으면 그래픽 드라이버를 최신으로 업데이트하세요.</li></ol>'
+    : GPU.igpu ? '<p><b style="color:#ffb066">노트북·PC의 내장 그래픽을 쓰고 있습니다.</b> 외장 그래픽 카드(NVIDIA·AMD)가 있다면 그쪽을 쓰도록 바꾸면 몇 배 빨라집니다.</p><ol><li>Windows <b>설정 ▸ 시스템 ▸ 디스플레이 ▸ 그래픽</b>에서 Chrome(또는 Edge)을 고르고 <b>옵션 ▸ 고성능</b>을 선택하세요.</li><li>NVIDIA라면 <b>NVIDIA 제어판 ▸ 3D 설정 관리 ▸ 프로그램 설정</b>에서 Chrome의 그래픽 프로세서를 <b>고성능 NVIDIA 프로세서</b>로 지정해도 됩니다.</li><li>브라우저를 완전히 닫았다 다시 열면 적용됩니다. 노트북은 전원 어댑터를 꽂아 두세요.</li></ol><p class="note">외장 그래픽 카드가 없는 PC라면 [조명 ▸ 뷰포트 해상도]를 75%로 낮추고 [성능 모드]로 배치를 잡은 뒤 렌더하세요.</p>'
+    : '<p><b style="color:#4cc27a">외장(고성능) 그래픽 카드로 렌더링하고 있습니다.</b></p>';
+  showModal('그래픽 카드 (GPU)', `<div style="max-width:560px"><table class="help"><tr><td>사용 중인 GPU</td><td><b>${esc(GPU.name)}</b></td></tr><tr><td>종류</td><td>${{ software: 'CPU 소프트웨어 렌더링 (그래픽 가속 꺼짐)', integrated: '내장 그래픽', discrete: '외장 / 고성능 그래픽' }[GPU.kind]}</td></tr><tr><td>최대 이미지 크기</td><td>${GPU.maxTex}px</td></tr><tr><td>AI 노이즈 제거 (WebGPU)</td><td>${navigator.gpu ? (AI.failed ? '사용 불가 — ' + esc(AI.failed) : '사용 가능') : '이 브라우저에서 지원 안 함'}</td></tr></table>${advice}
+    <h3 style="font-size:13px;color:var(--ac2)">K·Shot이 그래픽 메모리를 아끼는 방식</h3><p class="note">브라우저에 고성능 GPU를 요청하고, 화면·최종 렌더·AI 가이드·렌더 패스를 하나의 GPU 연결에서 처리합니다(모델·텍스처를 두 벌 올리지 않음). 텍스처 묶음은 장면의 실제 텍스처 크기만큼만 잡고, 이미지가 다 선명해지면 GPU 계산을 멈춥니다. 느린 GPU에서는 화면을 조각으로 나눠 그려 드라이버 시간 초과를 막습니다.</p></div>`, [['닫기', closeModal, 'pri']]);
+}
+$('st-r').insertAdjacentHTML('afterend', `<span id="st-gpu" style="cursor:pointer;margin-left:14px;color:${GPU.sw ? '#ff6b6b' : GPU.igpu ? '#ffb066' : 'var(--tx3)'}" title="클릭: 그래픽 카드 정보와 속도 개선 방법">GPU: ${esc(GPU.name)}${GPU.sw ? ' (가속 꺼짐!)' : GPU.igpu ? ' (내장 그래픽)' : ''}</span>`);
+$('st-gpu').addEventListener('click', showGPU);
+let _lost = false;
+canvas.addEventListener('webglcontextlost', e => {
+  e.preventDefault(); if (_lost) return; _lost = true; RENDERING = true;
+  try { if (ST.light.res === 'hidpi' || ST.light.res > .75) { ST.light.res = .75; } sessionStorage.setItem('kshot-lost', '1'); } catch (err) { }
+  saveNow().finally(() => showModal('그래픽 카드 연결이 끊겼습니다', `<p>그래픽 메모리가 부족하거나 한 번에 너무 오래 계산해서 그래픽 드라이버가 화면을 초기화했습니다. 작업은 자동 저장되어 있습니다.</p><p class="note">다시 불러오면 뷰포트 해상도를 75%로 낮춰 시작합니다. 자주 반복되면 하단 상태 표시줄의 <b>GPU</b> 항목을 눌러 외장 그래픽 카드를 쓰고 있는지 확인하세요.</p>`, [['GPU 정보', showGPU], ['다시 불러오기', () => location.reload(), 'pri']]));
+});
+if (sessionStorage.getItem('kshot-lost')) { sessionStorage.removeItem('kshot-lost'); setTimeout(() => toast('그래픽 메모리 절약을 위해 뷰포트 해상도를 75%로 낮췄습니다. 조명 탭에서 바꿀 수 있습니다.', 6000), 1500); }
+if (GPU.sw) setTimeout(() => showGPU(), 1200);
+else if (GPU.igpu) setTimeout(() => toast('내장 그래픽으로 실행 중입니다 — 하단의 GPU 표시를 누르면 외장 그래픽 카드로 바꾸는 방법이 나옵니다.', 7000), 1500);
 applyImage(); setFocal(ST.cam.focal); applyCamProps(); applyLightSettings(); layoutViewport();
 let restored = false;
 try { const snap = await idbGet('autosave'); if (snap && snap.parts && snap.parts.length) { await restoreProject(snap); restored = true; toast('이전 작업을 복원했습니다.'); } } catch (e) { console.warn('autosave restore', e); }
