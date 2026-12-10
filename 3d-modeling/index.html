@@ -2773,6 +2773,15 @@ def('ExportSTL', 'export', '닫힌 솔리드를 STL(바이너리)로 내보냅�
   for (const o of objs) for (let i = 0; i < o.pos.length; i += 9) { const a = V(o.pos[i], o.pos[i + 1], o.pos[i + 2]), b = V(o.pos[i + 3], o.pos[i + 4], o.pos[i + 5]), c = V(o.pos[i + 6], o.pos[i + 7], o.pos[i + 8]); const nn = b.clone().sub(a).cross(c.clone().sub(a)).normalize(); for (const p of [nn, a, b, c]) { dv.setFloat32(off, p.x, true); dv.setFloat32(off + 4, p.y, true); dv.setFloat32(off + 8, p.z, true); off += 12; } off += 2; }
   download((S.docName || 'model') + '.stl', buf, 'application/octet-stream'); log(`Exported ${n} triangles to STL.`);
 }, { t: 1 });
+def('SendToKShot', 'kshot', '현재 모델을 K·Shot 렌더 스튜디오로 보내 새 탭에서 엽니다 (소재 포함).', async () => {
+  if (!S.objs.some(o => !o.hidden && ['brep', 'mesh', 'subd'].includes(o.type))) return log('렌더링할 서피스·솔리드·SubD·메시가 없습니다.');
+  const w = window.open('', '_blank');   // open now (inside the click) so the popup blocker allows it
+  if (w) { try { w.document.write('<body style="background:#1d1d1f;color:#ccc;font:14px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">K·Shot으로 모델 보내는 중…</body>'); } catch (e) { } }
+  _docDirty = true; await saveNow();
+  const url = '../3d-rendering/?from=rhino&t=' + Date.now();
+  if (w) w.location.href = url; else location.href = url;
+  log('K·Shot 렌더 스튜디오로 보냈습니다 (새 탭).');
+}, { t: 1, alias: ['kshot', 'render2', 'sendrender'] });
 def('ViewCaptureToFile', 'capture', '활성 뷰포트를 PNG 이미지로 저장합니다.', () => {
   const v = activeView(), was = gum.visible; gum.visible = false; renderAll(); const dpr = renderer.getPixelRatio(), r = v.rect, c = document.createElement('canvas'); c.width = r.w * dpr; c.height = r.h * dpr;
   c.getContext('2d').drawImage(canvas, r.x * dpr, r.y * dpr, r.w * dpr, r.h * dpr, 0, 0, c.width, c.height); gum.visible = was; redraw();
@@ -3627,13 +3636,14 @@ const IC = {
   step: `<path d="M5 3h10l4 4v14H5z" fill="#fff" stroke="${K}"/><text x="12" y="16" font-size="6" text-anchor="middle" fill="#2a6ad0" font-family="Arial" font-weight="bold">STP</text>`,
   more: `<circle cx="6" cy="12" r="1.8" fill="${K}"/><circle cx="12" cy="12" r="1.8" fill="${K}"/><circle cx="18" cy="12" r="1.8" fill="${K}"/>`,
 };
-IC.split = IC.split || IC.trim; const ICON = n => `<svg viewBox="0 0 24 24" class="ic">${IC[n] || IC.more}</svg>`;
+IC.split = IC.split || IC.trim;
+IC.kshot = `<circle cx="12" cy="12" r="8.5" fill="#ff8a1e" stroke="#b85a00" stroke-width="1"/><path d="M10 8.3v7.4l6-3.7z" fill="#fff"/>`; const ICON = n => `<svg viewBox="0 0 24 24" class="ic">${IC[n] || IC.more}</svg>`;
 
 /* =========================================================
    MENUS / TOOLBARS
    ========================================================= */
 const MENUS = {
-  File: ['New', 'Open', 'Save', '-', 'Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL', '-', 'ViewCaptureToFile', '-', 'Demo'],
+  File: ['New', 'Open', 'Save', '-', 'Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL', '-', 'SendToKShot', 'ViewCaptureToFile', '-', 'Demo'],
   Edit: ['Undo', 'Redo', '-', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Lock', 'Unlock'],
   View: ['ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '-', '4View', 'MaxViewport', '-', 'Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '-', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '-', 'Grid'],
   Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', '-', 'DupEdge', 'DupBorder', 'Intersect'],
@@ -3643,12 +3653,12 @@ const MENUS = {
   Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '-', 'Array', 'ArrayPolar'],
   Dimension: ['Dim'],
   Analyze: ['Distance', 'Length', 'Area', 'Volume', '-', 'BoundingBox', 'What'],
-  Render: ['Rendered', 'ViewCaptureToFile'],
+  Render: ['SendToKShot', '-', 'Rendered', 'ViewCaptureToFile'],
   Panels: ['Properties', 'Layers', 'DisplayPanel', 'Help'],
   Help: ['Help', 'Demo'],
 };
 const TABS = {
-  'Standard': ['New', 'Open', 'Save', '|', 'Undo', 'Redo', '|', 'ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '|', '4View', 'MaxViewport', '|', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', '|', 'Hide', 'Show', 'Lock', 'Unlock', '|', 'Layers', 'Properties', '|', 'Distance', 'Dim', '|', 'Help'],
+  'Standard': ['New', 'Open', 'Save', '|', 'Undo', 'Redo', '|', 'ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '|', '4View', 'MaxViewport', '|', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', '|', 'Hide', 'Show', 'Lock', 'Unlock', '|', 'Layers', 'Properties', '|', 'Distance', 'Dim', '|', 'SendToKShot', '|', 'Help'],
   'Set View': ['Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '|', 'ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected'],
   'Display': ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '|', 'Grid', 'DisplayPanel'],
   'Select': ['SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast'],
@@ -3660,7 +3670,7 @@ const TABS = {
   'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces', '|', 'Volume'],
   'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeFace', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
   'Mesh Tools': ['Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL'],
-  'Render Tools': ['Rendered', 'ViewCaptureToFile', 'Properties'],
+  'Render Tools': ['SendToKShot', '|', 'Rendered', 'ViewCaptureToFile', 'Properties'],
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
 const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];

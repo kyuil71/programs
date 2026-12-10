@@ -1848,7 +1848,7 @@ if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').sty
 applyLightSettings(); applyCamProps();
 AS.ready = true; renderLib(); renderProj(); syncToolbar();
 if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
-if (new URLSearchParams(location.search).get('from') === 'rhino') importFromRhino();
+if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); await importFromRhino(); }
 window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, get pt() { return pt; } };
 frame();
 </script>
