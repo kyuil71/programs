@@ -2344,7 +2344,7 @@ function endPointer(e) {
     else { const o = pickObj(v, x, y, filter, !!S.req); hits = o ? [o] : []; }
     if (!add && !rem) S.sel.clear();
     for (const o of hits) rem ? S.sel.delete(o.id) : S.sel.add(o.id);
-    updateGumball(); updateUI(); redraw();
+    updateGumball(); redraw(); updateUISoon();   // highlight paints first; the properties panel follows
     if (r && r.one && hits.length) finishReq('pick');
   }
 }
@@ -2678,13 +2678,13 @@ def('Hide', 'hide', '선택한 객체를 숨깁니다.', async () => { const obj
 def('Show', 'show', '숨긴 객체를 모두 보이게 합니다.', () => { checkpoint(); S.objs.filter(o => o.hidden).forEach(o => patchObj(o, { hidden: false })); sync(); updateUI(); });
 def('Lock', 'lock', '선택한 객체를 잠급니다.', async () => { const objs = await getObjects('Select objects to lock'); checkpoint(); objs.forEach(o => patchObj(o, { locked: true })); S.sel.clear(); sync(); updateUI(); });
 def('Unlock', 'unlock', '잠긴 객체를 모두 해제합니다.', () => { checkpoint(); S.objs.filter(o => o.locked).forEach(o => patchObj(o, { locked: false })); sync(); updateUI(); });
-const selCmd = f => () => { S.sel.clear(); S.objs.filter(o => isVisible(o) && !isLocked(o) && f(o)).forEach(o => S.sel.add(o.id)); updateGumball(); updateUI(); redraw(); log(`${S.sel.size} object(s) selected.`); };
+const selCmd = f => () => { S.sel.clear(); S.objs.filter(o => isVisible(o) && !isLocked(o) && f(o)).forEach(o => S.sel.add(o.id)); updateGumball(); redraw(); updateUISoon(); log(`${S.sel.size} object(s) selected.`); };
 def('SelAll', 'selall', '모든 객체를 선택합니다. (Ctrl+A)', selCmd(() => true), { t: 1 });
 def('SelNone', 'selnone', '선택을 해제합니다.', selCmd(() => false), { t: 1 });
 def('SelCrv', 'selcrv', '모든 커브를 선택합니다.', selCmd(isCurve), { t: 1 });
 def('SelSrf', 'selsrf', '모든 서피스/폴리서피스를 선택합니다.', selCmd(isBrep), { t: 1 });
-def('SelLast', 'sellast', '마지막으로 만든 객체를 선택합니다.', () => { S.sel.clear(); S.lastCreated.forEach(id => getObj(id) && S.sel.add(id)); updateGumball(); updateUI(); redraw(); }, { t: 1 });
-def('Invert', 'invert', '선택을 반전합니다.', () => { const was = new Set(S.sel); S.sel.clear(); S.objs.filter(o => isVisible(o) && !isLocked(o) && !was.has(o.id)).forEach(o => S.sel.add(o.id)); updateGumball(); updateUI(); redraw(); }, { t: 1 });
+def('SelLast', 'sellast', '마지막으로 만든 객체를 선택합니다.', () => { S.sel.clear(); S.lastCreated.forEach(id => getObj(id) && S.sel.add(id)); updateGumball(); redraw(); updateUISoon(); }, { t: 1 });
+def('Invert', 'invert', '선택을 반전합니다.', () => { const was = new Set(S.sel); S.sel.clear(); S.objs.filter(o => isVisible(o) && !isLocked(o) && !was.has(o.id)).forEach(o => S.sel.add(o.id)); updateGumball(); redraw(); updateUISoon(); }, { t: 1 });
 def('Undo', 'undo', '마지막 작업을 취소합니다. (Ctrl+Z)', () => { if (S.req) cancelReq(); const st = S.undo.pop(); if (!st) return log('Nothing to undo.'); S.redo.push(snapshot()); restore(st); log('Undo'); }, { t: 1 });
 def('Redo', 'redo', '취소한 작업을 다시 실행합니다. (Ctrl+Y)', () => { const st = S.redo.pop(); if (!st) return log('Nothing to redo.'); S.undo.push(snapshot()); restore(st); log('Redo'); }, { t: 1 });
 
@@ -3725,6 +3725,19 @@ new ResizeObserver(() => layoutViews()).observe(wrap);
 let panel = 'props';
 function showPanel(p) { panel = p; document.body.classList.add('panel-open'); updateUI(); }
 function esc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+// Rebuild the panels right after the next frame is drawn, so a selection highlight never waits on the properties panel.
+let _uiSoon = 0;
+function updateUISoon() { if (_uiSoon) return; _uiSoon = 1; requestAnimationFrame(() => setTimeout(() => { _uiSoon = 0; updateUI(); }, 0)); }
+// Heavy panel values (exact area/volume, material thumbnails) are filled in after the panel is shown.
+let _lateJob = 0;
+function fillLate() {
+  clearTimeout(_lateJob);
+  _lateJob = setTimeout(() => {
+    const pa = $('pp-area');
+    if (pa) { const o = getObj(+pa.dataset.id); if (o && OC) { try { const pr = brepProps(o); if ($('pp-area')) $('pp-area').value = `${fmt(pr.area)} mm²`; if ($('pp-vol')) $('pp-vol').value = `${fmt(pr.vol)} mm³`; } catch (e) { pa.value = '—'; } } }
+    document.querySelectorAll('img[data-thumb]').forEach(img => { const u = matThumb(img.dataset.thumb); if (u) img.src = u; img.removeAttribute('data-thumb'); });
+  }, 30);
+}
 function updateUI() {
   // status bar
   const L = S.layers[S.cur];
@@ -3742,6 +3755,7 @@ function updateUI() {
   else if (panel === 'display') pb.innerHTML = displayHTML(), bindDisplay();
   else if (panel === 'help') pb.innerHTML = helpHTML(), bindHelp();
   else if (panel === 'materials') pb.innerHTML = materialsHTML(), bindMaterials();
+  if (pb.querySelector('#pp-area, img[data-thumb]')) fillLate();
   redraw();
 }
 const row = (label, ctrl) => `<div class="prow"><label>${label}</label><div>${ctrl}</div></div>`;
@@ -3760,7 +3774,7 @@ function propsHTML() {
   const same = k => objs.every(x => x[k] === o[k]);
   let info = '';
   if (one && o.type === 'curve') info = row('Length', `<input value="${fmt(polyLen(curvePts(o)))}" disabled>`) + (o.closed ? row('Area', `<input value="${fmt(newell(ringOf(curvePts(o))).length() / 2)}" disabled>`) : '') + (o.kind !== 'poly' ? row('Control pts', `<input value="${o.pts.length}${o.deg ? ' · degree ' + o.deg : ''}" disabled>`) : '');
-  if (one && o.type === 'brep') { if (OC) { const pr = brepProps(o); info = row('Faces', `<input value="${o.nf}${o.solid ? ' · closed (solid)' : ' · open'}" disabled>`) + row('Area', `<input value="${fmt(pr.area)} mm²" disabled>`) + (o.solid ? row('Volume', `<input value="${fmt(pr.vol)} mm³" disabled>`) : ''); } else info = row('Kernel', `<input value="loading…" disabled>`); }
+  if (one && o.type === 'brep') { if (OC) { const pr = (_memo.get(o) || {}).props, wait = '계산 중…'; info = row('Faces', `<input value="${o.nf}${o.solid ? ' · closed (solid)' : ' · open'}" disabled>`) + row('Area', `<input id="pp-area" data-id="${o.id}" value="${pr ? fmt(pr.area) + ' mm²' : wait}" disabled>`) + (o.solid ? row('Volume', `<input id="pp-vol" value="${pr ? fmt(pr.vol) + ' mm³' : wait}" disabled>`) : ''); } else info = row('Kernel', `<input value="loading…" disabled>`); }
   if (one && o.type === 'subd') info = row('Cage', `<input value="${o.v.length} vertices · ${o.f.length} faces" disabled>`) + row('Creases', `<input value="${(o.cr || []).length}" disabled>`);
   if (one && o.type === 'mesh') info = row('Area', `<input value="${fmt(meshArea(o))} mm²" disabled>`) + (o.closed ? row('Volume', `<input value="${fmt(Math.abs(signedVolume(o.pos)))} mm³" disabled>`) : '') + row('Mesh', `<input value="${o.pos.length / 9} triangles" disabled>`);
   const hasBrep = objs.some(isSurf);
@@ -3779,7 +3793,7 @@ function matEditorHTML(o) {
   const p = matParams(o), groups = MAT_LIB.map(([cat, list]) => `<optgroup label="${cat}">${list.map(([n]) => `<option${(o.mat || 'Default') === n ? ' selected' : ''}>${n}</option>`).join('')}</optgroup>`).join('');
   const sl = ([k, lab, mn, mx, st]) => row(lab, `<input type="range" class="msl" data-k="${k}" min="${mn}" max="${mx}" step="${st}" value="${p[k] ?? 0}"><output>${fmt(+(p[k] ?? 0), 2)}</output>`);
   return `<div class="psec">Material · CMF (Rendered)</div>` +
-    `<div class="mprev"><img src="${matThumb(o.mat || 'Default') || ''}" alt=""><div><b>${esc(o.mat || 'Default')}</b><small>${o.mo && Object.keys(o.mo).length ? 'customized' : 'preset'}</small><button id="pp-lib">Library…</button></div></div>` +
+    `<div class="mprev">${(t => `<img src="${t || ''}"${t ? '' : ` data-thumb="${esc(o.mat || 'Default')}"`} alt="">`)(_thumbs.get(o.mat || 'Default'))}<div><b>${esc(o.mat || 'Default')}</b><small>${o.mo && Object.keys(o.mo).length ? 'customized' : 'preset'}</small><button id="pp-lib">Library…</button></div></div>` +
     row('Preset', `<select id="pp-mat"><option${!o.mat || o.mat === 'Default' ? ' selected' : ''}>Default</option>${groups}</select>`) +
     row('Color', `<input type="color" id="pp-mc" value="${new THREE.Color(p.color).getHexString().replace(/^/, '#')}"><button class="mini" id="pp-mcr" title="Use object/layer color">↺</button>`) +
     row('Finish', `<div class="fin">${Object.keys(FINISHES).map(f => `<button class="mini" data-fin="${f}">${f}</button>`).join('')}</div>`) +
@@ -4084,7 +4098,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
+window.__K = { S, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
