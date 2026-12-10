@@ -1593,10 +1593,10 @@ function applyMode(v) {
     if (!ud.mesh && !ud.sprite && !ud.pointMat) g.children.forEach(c => { if (c.isLine) c.visible = mode !== 'rendered' || sel; });   // curves: hidden in Rendered unless selected / being picked
     if (ud.mesh) {
       ud.mesh.visible = mode !== 'wireframe';
-      if (ud.mesh.visible) { const m = getMat(g, mode); ud.mesh.material = m; if (m.emissive) m.emissive.set(sel ? (mode === 'rendered' ? 0x3a3a00 : 0x5a5a00) : 0); }
+      if (ud.mesh.visible) { const m = getMat(g, mode); ud.mesh.material = m; if (m.emissive) m.emissive.set(sel && mode !== 'rendered' ? 0x5a5a00 : 0); }
       const showIso = ['wireframe', 'shaded', 'ghosted', 'xray'].includes(mode) || sel;
-      if (ud.iso) ud.iso.visible = mode !== 'rendered' && (showIso && !(mode === 'technical' || mode === 'pen') || (sel && mode !== 'technical' && mode !== 'pen'));
-      if (ud.feat) ud.feat.visible = mode !== 'rendered' && (mode !== 'arctic' || sel);   // Rendered: no lines at all (selection shows as a tint)
+      if (ud.iso) ud.iso.visible = mode === 'rendered' ? sel : (showIso && !(mode === 'technical' || mode === 'pen') || (sel && mode !== 'technical' && mode !== 'pen'));
+      if (ud.feat) ud.feat.visible = mode === 'rendered' ? sel : (mode !== 'arctic' || sel);   // Rendered: lines only on selected objects (yellow wire)
       ud.sil.visible = mode === 'technical' || mode === 'pen';
       if (ud.sil.visible) updateSil(ud, v);
     }
