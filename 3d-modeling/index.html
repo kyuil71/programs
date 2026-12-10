@@ -104,7 +104,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 </head>
 <body data-theme="light">
 <div id="app">
-  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen on/off (F1). Esc stays a command key in full screen (holding Esc ~2 s is the browser’s own way out).">⛶ Full screen (F1)</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
+  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen on/off (F11). Esc stays a command key in full screen (holding Esc ~2 s is the browser’s own way out).">⛶ Full screen (F11)</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
   <div id="menubar"></div>
   <div id="tbtabs"></div>
   <div id="toolbar"></div>
@@ -2673,7 +2673,7 @@ def('Rebuild', 'rebuild', '커브를 지정한 제어점 개수와 차수의 NUR
   checkpoint(); for (const o of cs) { const P = curvePts(o); let R = resample(P, o.closed ? n : n - 1); if (o.closed) R.pop(); replaceObj(o, { ...o, kind: 'nurbs', pts: R.map(V2A), deg: d, snaps: undefined }); } sync(); updateUI();
 });
 def('PointsOn', 'pointson', '커브의 제어점을 켜서 드래그로 편집합니다. (F10)', async () => { const cs = await getObjects('Select curves for control point display', isCurve); cs.forEach(o => S.cvOn.add(o.id)); S.sel.clear(); rebuildCV(); updateGumball(); updateUI(); log('Drag control points to edit. Esc or F11 to turn off.'); }, { alias: ['f10'] });
-def('PointsOff', 'pointsoff', '제어점 표시를 끕니다. (F11)', () => { S.cvOn.clear(); rebuildCV(); updateGumball(); }, { t: 1 });
+def('PointsOff', 'pointsoff', '제어점 표시를 끕니다.', () => { S.cvOn.clear(); rebuildCV(); updateGumball(); }, { t: 1 });
 def('Hide', 'hide', '선택한 객체를 숨깁니다.', async () => { const objs = await getObjects('Select objects to hide'); checkpoint(); objs.forEach(o => patchObj(o, { hidden: true })); sync(); updateUI(); });
 def('Show', 'show', '숨긴 객체를 모두 보이게 합니다.', () => { checkpoint(); S.objs.filter(o => o.hidden).forEach(o => patchObj(o, { hidden: false })); sync(); updateUI(); });
 def('Lock', 'lock', '선택한 객체를 잠급니다.', async () => { const objs = await getObjects('Select objects to lock'); checkpoint(); objs.forEach(o => patchObj(o, { locked: true })); S.sel.clear(); sync(); updateUI(); });
@@ -2793,7 +2793,7 @@ fileIn.onchange = async () => {
   } catch (e) { console.error(e); log('Import failed: ' + e.message); }
 };
 def('Demo', 'demo', '예제 모델(CMF 소재가 적용된 제품 형상)을 불러옵니다.', () => { if (S.req) cancelReq(); buildDemo(); }, { t: 1 });
-def('Help', 'help', '도움말 패널을 엽니다. (F2)', () => showPanel('help'), { t: 1 });
+def('Help', 'help', '도움말 패널을 엽니다. (F1)', () => showPanel('help'), { t: 1 });
 def('Properties', 'props', '속성 패널을 엽니다.', () => showPanel('props'), { t: 1 });
 def('Layers', 'layers', '레이어 패널을 엽니다.', () => showPanel('layers'), { t: 1 });
 def('DisplayPanel', 'display', '디스플레이 패널을 엽니다.', () => showPanel('display'), { t: 1 });
@@ -3889,7 +3889,7 @@ function helpHTML() {
     <li><b>SubD</b> — SubDBox/Sphere/Cylinder → PointsOn(F10)으로 케이지 정점 드래그 · ExtrudeFace로 면 돌출 · Crease · <b>Tab</b> 매끄러운/박스 표시 · ToNURBS로 NURBS 변환</li>
     <li>원·호·타원은 정확한 유리(rational) NURBS이며 커널에는 해석적 원뿔곡선으로 전달됩니다 · 파일 ▸ ExportSTEP으로 Rhino/SolidWorks/Fusion과 교환</li></ul>
     <div class="psec">좌표 입력 (명령행)</div><ul class="hl"><li><code>10,20,5</code> 절대 좌표 (활성 작업평면)</li><li><code>r10,0</code> 또는 <code>@10,0</code> 상대 좌표</li><li><code>25&lt;45</code> 거리&lt;각도 (상대)</li><li><code>30</code> 거리 제약 후 방향 클릭 · 반지름/높이에는 바로 적용</li></ul>
-    <div class="psec">단축키</div><ul class="hl"><li>Ctrl+Z / Ctrl+Y 실행취소·재실행 · Ctrl+A 전체선택 · Ctrl+S 저장</li><li>Del 삭제 · Esc 취소/선택해제 · Enter·Space 확인/반복</li><li>F3 Osnap · F7 Grid · F8 Ortho · F9 Snap · F10/F11 PointsOn/Off · Shift 임시 Ortho</li></ul>
+    <div class="psec">단축키</div><ul class="hl"><li>Ctrl+Z / Ctrl+Y 실행취소·재실행 · Ctrl+A 전체선택 · Ctrl+S 저장</li><li>Del 삭제 · Esc 취소/선택해제 · Enter·Space 확인/반복</li><li>F3 Osnap · F7 Grid · F8 Ortho · F9 Snap · F1 도움말 · F10 PointsOn · F11 전체 화면 · Shift 임시 Ortho</li></ul>
     <div class="psec">전체 명령 (${CMDLIST.filter(n => !n.startsWith('_')).length})</div><div class="hcmds">` + CMDLIST.filter(n => !n.startsWith('_')).map(n => `<span data-n="${n}" title="${esc(CMD[n].ko)}">${ICON(CMD[n].ic)}${n}</span>`).join('') + `</div>`;
 }
 function bindHelp() { $('pbody').querySelectorAll('.hcmds span').forEach(s => s.onclick = () => runCommand(s.dataset.n)); }
@@ -3913,14 +3913,14 @@ function buildStatus() {
   $('ptabs').innerHTML = [['props', 'Properties', 'props'], ['materials', 'Materials', 'mode_rendered'], ['layers', 'Layers', 'layers'], ['display', 'Display', 'display'], ['help', 'Help', 'help']].map(([k, l, ic]) => `<div class="ptab" data-p="${k}">${ICON(ic)}<span>${l}</span></div>`).join('') + `<div class="ptab close" title="Close">✕</div>`;
   $('ptabs').querySelectorAll('.ptab').forEach(t => t.onclick = () => { if (t.classList.contains('close')) { document.body.classList.remove('panel-open'); return; } panel = t.dataset.p; updateUI(); });
   $('btnTheme').onclick = () => setTheme(S.theme === 'light' ? 'dark' : 'light');
-  { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen (F1)' : '⛶ Full screen (F1)'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
+  { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen (F11)' : '⛶ Full screen (F11)'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
     b.onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
         // keep Esc for the modeler (cancel commands) instead of leaving full screen — Keyboard Lock API (Chrome/Edge);
         // the browser still lets a long Esc press (about 2 s) leave full screen, which cannot be disabled
-        if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.'));
-        else log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.');
+        if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => log('ⓘ This browser leaves full screen on Esc; use F11 to toggle.'));
+        else log('ⓘ This browser leaves full screen on Esc; use F11 to toggle.');
       }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
-    const toast = document.createElement('div'); toast.id = 'fstoast'; toast.textContent = 'F1 키를 누르면 전체 화면이 해제됩니다'; document.body.appendChild(toast);
+    const toast = document.createElement('div'); toast.id = 'fstoast'; toast.textContent = 'F11 키를 누르면 전체 화면이 해제됩니다'; document.body.appendChild(toast);
     document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; if (!on && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); sync();
       toast.classList.toggle('show', on); clearTimeout(toast._t); if (on) toast._t = setTimeout(() => toast.classList.remove('show'), 4000); }); }
 }
@@ -3941,7 +3941,7 @@ cmdInput.addEventListener('keydown', e => {
 });
 cmdInput.addEventListener('blur', () => setTimeout(() => { acEl.style.display = 'none'; }, 150));
 document.addEventListener('keydown', e => {
-  if (e.key === 'F1') { e.preventDefault(); $('btnFull').click(); return; }   // F1 = full screen on/off (works from any field)
+  if (e.key === 'F11') { e.preventDefault(); $('btnFull').click(); return; }   // F11 = full screen on/off (works from any field)
   const t = e.target, tag = t.tagName;
   if (t !== cmdInput && (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT')) {   // panel fields: Enter/Esc hand the keyboard back to the command line
     if (!t.closest('#sweepdlg') && (e.key === 'Enter' || e.key === 'Escape') && tag !== 'TEXTAREA') { setTimeout(() => t.blur(), 0); if (e.key === 'Escape') escape(); }
@@ -3952,7 +3952,7 @@ document.addEventListener('keydown', e => {
     const k = e.key.toLowerCase(); const map = { z: e.shiftKey ? 'Redo' : 'Undo', y: 'Redo', a: 'SelAll', s: 'Save', o: 'Open' };
     if (map[k] && !(t === cmdInput && cmdInput.value && k === 'a')) { e.preventDefault(); runCommand(map[k]); } return;
   }
-  const fk = { F2: 'Help', F3: 'Osnap', F7: 'Grid', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn', F11: 'PointsOff' }[e.key];
+  const fk = { F1: 'Help', F3: 'Osnap', F7: 'Grid', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn' }[e.key];
   if (e.key === 'Tab') {   // Rhino: Tab locks the direction while picking a point from a base point; otherwise SubD display toggle
     const r = S.req; e.preventDefault();
     if (r && r.type === 'point' && (r.base || r.axis) && !(t === cmdInput && acItems.length)) {
@@ -4064,7 +4064,7 @@ async function buildDemo() {
    ========================================================= */
 buildChrome(); buildStatus(); buildGrids(); layoutViews(); setPrompt(); applyEnvironment();
 log('K·Rhino 3D — Rhinoceros-style NURBS/solid modeler (single-file web edition)');
-log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F2 for help, F1 for full screen.');
+log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F1 for help, F11 for full screen.');
 let restored = false, restoredUi = false;
 loadKernel().catch(() => log('ⓘ NURBS kernel is not available on this host — Lite mode: curves, SubD, meshes, booleans and materials all work; FilletEdge/Shell/STEP need the standalone file.'));
 views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0))));
