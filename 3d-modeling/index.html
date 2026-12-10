@@ -2775,11 +2775,12 @@ def('ExportSTL', 'export', '닫힌 솔리드를 STL(바이너리)로 내보냅�
 }, { t: 1 });
 def('SendToKShot', 'kshot', '현재 모델을 K·Shot 렌더 스튜디오로 보내 새 탭에서 엽니다 (소재 포함).', async () => {
   if (!S.objs.some(o => !o.hidden && ['brep', 'mesh', 'subd'].includes(o.type))) return log('렌더링할 서피스·솔리드·SubD·메시가 없습니다.');
-  const w = window.open('', '_blank');   // open now (inside the click) so the popup blocker allows it
-  if (w) { try { w.document.write('<body style="background:#1d1d1f;color:#ccc;font:14px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">K·Shot으로 모델 보내는 중…</body>'); } catch (e) { } }
+  const w = window.open('', 'kshot');   // open now (inside the click) so the popup blocker allows it; reuses an open K·Shot tab
+  let fresh = true; try { fresh = !w || !/3d-rendering/.test(w.location.href); } catch (e) { }
+  if (w && fresh) { try { w.document.write('<body style="background:#1d1d1f;color:#ccc;font:14px system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0">K·Shot으로 모델 보내는 중…</body>'); } catch (e) { } }
   _docDirty = true; await saveNow();
   const url = '../3d-rendering/?from=rhino&t=' + Date.now();
-  if (w) w.location.href = url; else location.href = url;
+  if (w) { w.location.href = url; try { w.focus(); } catch (e) { } } else location.href = url;
   log('K·Shot 렌더 스튜디오로 보냈습니다 (새 탭).');
 }, { t: 1, alias: ['kshot', 'render2', 'sendrender'] });
 def('ViewCaptureToFile', 'capture', '활성 뷰포트를 PNG 이미지로 저장합니다.', () => {

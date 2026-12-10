@@ -52,7 +52,7 @@ input[type=checkbox]{accent-color:var(--ac)}
 .ph{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 6px;font-weight:700;letter-spacing:.2px;color:#f0f0f2}
 .ph .x{border:0;background:none;color:var(--tx3);cursor:pointer;padding:2px 4px;border-radius:4px}.ph .x:hover{color:#fff;background:var(--hov)}
 .tabs{display:flex;gap:1px;padding:0 6px;border-bottom:1px solid var(--bd)}
-.tabs button{flex:1;border:0;background:none;padding:7px 2px 6px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;font-size:12px}
+.tabs button{flex:1;border:0;background:none;padding:7px 1px 6px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;font-size:12px}
 .tabs button:hover{color:#fff}.tabs button.on{color:var(--ac2);border-bottom-color:var(--ac)}
 .pbody{flex:1;overflow:auto;padding:8px 10px 16px;min-height:0}
 /* library */
@@ -73,7 +73,7 @@ input[type=checkbox]{accent-color:var(--ac)}
 #libnote{padding:6px 10px;color:var(--tx3);font-size:11px;border-top:1px solid var(--bd)}
 /* viewport */
 #vpwrap{position:relative;background:#141416;min-width:0;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center}
-#vp{display:block;background:#222;box-shadow:0 0 0 1px #000}
+#vpframe{position:relative;flex:none}#vp{display:block;background:#222;box-shadow:0 0 0 1px #000}#vig,#guides{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #vpwrap.alpha #vp{background:repeating-conic-gradient(#3a3a3a 0 25%,#2c2c2c 0 50%) 0 0/16px 16px}
 #vpwrap.drop::after{content:"여기에 놓기";position:absolute;inset:10px;border:2px dashed var(--ac);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--ac2);font-size:18px;background:#ff8a1e10;pointer-events:none}
 #hud{position:absolute;left:10px;bottom:8px;color:#ddd;font-size:11.5px;text-shadow:0 1px 2px #000;pointer-events:none;font-variant-numeric:tabular-nums}
@@ -179,6 +179,9 @@ kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;borde
     <div class="sep"></div>
     <button class="tb" data-cmd="fit" title="모델에 맞추기 (F)"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
     <button class="tb" data-cmd="focuspick" id="tb-focus" title="초점 선택 — 클릭한 지점에 초점(피사계 심도)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button class="tb" data-cmd="move" id="tb-move" title="이동 도구 — 선택한 부품 이동·회전·크기 (T, W/E/R)"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg></button>
+    <button class="tb" data-cmd="highlight" id="tb-hl" title="하이라이트 지정 — 클릭한 곳에 반사광이 오도록 조명 이동"><svg class="ic" viewBox="0 0 24 24"><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3"/><circle cx="12" cy="12" r="4"/></svg></button>
+    <button class="tb" data-cmd="guides" id="tb-guide" title="구도 가이드 (3분할 · 황금비 · 중앙)"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M9 5v14M15 5v14M3 10h18M3 14h18"/></svg></button>
     <button class="tb" data-cmd="camlock" id="tb-lock" title="카메라 잠금"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
     <div id="tbstat"><span id="st-mode" class="pill pt">패스 트레이싱</span><span id="st-samp" class="pill">샘플 0</span></div>
   </div>
@@ -192,7 +195,7 @@ kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;borde
       <div id="libnote">소재·색상·환경을 뷰포트의 부품 위로 끌어다 놓으세요. <b>Shift</b>를 누른 채 놓으면 같은 소재를 쓰는 부품 전체에 적용됩니다.</div>
     </aside>
     <section id="vpwrap">
-      <canvas id="vp" tabindex="0"></canvas>
+      <div id="vpframe"><canvas id="vp" tabindex="0"></canvas><div id="vig"></div><svg id="guides" viewBox="0 0 100 100" preserveAspectRatio="none"></svg></div>
       <div id="hud"></div><div id="hint"></div>
       <div id="welcome"><div class="card">
         <h2>K<b>·</b>Shot 렌더 스튜디오</h2>
@@ -209,7 +212,7 @@ kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;borde
     </section>
     <aside id="proj" class="panel">
       <div class="ph">프로젝트<button class="x" data-cmd="toggleproj" title="닫기 (Space)">✕</button></div>
-      <div class="tabs" id="ptabs"><button data-t="scene" class="on">장면</button><button data-t="mat">소재</button><button data-t="env">환경</button><button data-t="light">조명</button><button data-t="cam">카메라</button><button data-t="img">이미지</button></div>
+      <div class="tabs" id="ptabs"><button data-t="scene" class="on">장면</button><button data-t="mat">소재</button><button data-t="env">환경</button><button data-t="light">조명</button><button data-t="cam">카메라</button><button data-t="img">이미지</button><button data-t="studio">스튜디오</button></div>
       <div class="pbody" id="pbody"></div>
     </aside>
   </main>
@@ -220,6 +223,7 @@ kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;borde
     <div class="rsep"></div>
     <button class="rb" data-cmd="saveproj"><svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>프로젝트 저장</button>
     <button class="rb" data-cmd="shot"><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>스크린샷</button>
+    <button class="rb" data-cmd="anim"><svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/><path d="M10 9v6l5-3z"/></svg>턴테이블</button>
     <button class="rb" data-cmd="gallery"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/></svg>렌더 결과</button>
     <div class="rsep"></div>
     <button class="rb big" data-cmd="render"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8.5v7l6-3.5z"/></svg>렌더</button>
@@ -245,6 +249,8 @@ import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
 import { Rhino3dmLoader } from 'three/addons/loaders/3DMLoader.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
+import { TransformControls } from 'three/addons/controls/TransformControls.js';
 
 /* =========================================================
    K·Shot — KeyShot-style render studio for K·Rhino models
@@ -265,7 +271,7 @@ function busy(on, txt = '', pct = null) { $('busy').style.display = on ? 'flex' 
 const ST = {
   parts: [], mats: {}, nextMat: 1, nextPart: 1, sel: null, model: null,
   env: { kind: 'studio', id: 'startup', name: '스타트업 스튜디오', intensity: 1, rotation: 0, bg: 'gradient', bgColor: '#c9cbcf', bgTop: '#e4e5e8', bgBottom: '#a9abb0', blur: 0, ground: 'contact', shadowOpacity: .7, shadowSoft: .45, floorColor: '#d6d7da', floorRough: .35, floorFade: .6 },
-  light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 2048, res: 1, key: { on: false, int: 8, color: '#ffffff' }, fill: { on: false, int: 3, color: '#dfe8ff' }, rim: { on: false, int: 10, color: '#ffffff' } },
+  light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 2048, res: 1 },
   cam: { focal: 50, dof: false, fStop: 4, focus: 300, blades: 6, locked: false, saved: [], cur: -1 },
   img: { w: 1920, h: 1080, lockAspect: true, fit: true, tone: 'agx', ev: 0, denoise: true },
   mode: PT ? 'pt' : 'raster', paused: false, tool: null, up: 'Z', unit: 'mm', quality: 'high',
@@ -410,25 +416,32 @@ const KO_NAME = { 'ABS Gloss': 'ABS 유광', 'ABS Matte': 'ABS 무광', 'ABS Sat
   'Oak': '오크', 'Walnut': '월넛', 'Maple': '메이플', 'Bamboo': '대나무', 'Knit Fabric': '니트 패브릭', 'Woven Fabric': '직조 패브릭', 'Felt': '펠트', 'Leather': '가죽', 'Suede': '스웨이드', 'Satin Paint': '새틴 페인트', 'Car Paint Metallic': '메탈릭 자동차 도장', 'Pearl White': '펄 화이트', 'Powder Coat': '분체 도장', 'Soft Matte Paint': '소프트 무광 도장', 'Carbon Fiber': '카본 파이버', 'Mirror': '미러', 'Holographic': '홀로그래픽', 'LED Emissive': 'LED 발광', 'LED Warm': 'LED 웜 발광', 'Honeycomb Panel': '허니콤 패널', 'Default': '기본' };
 const PATTERNS = ['none', 'sandblast', 'brushed', 'hairline', 'knurl', 'diamondplate', 'carbon', 'weave', 'knit', 'leather', 'dimples', 'perforation', 'hex', 'honeycomb', 'ribs', 'stripes', 'grid', 'checker', 'scales', 'marble', 'wood', 'concrete', 'terrazzo', 'flake'];
 const PAT_LABEL = { none: '없음', sandblast: '샌드블라스트 / VDI', brushed: '브러시드', hairline: '헤어라인', knurl: '널링', diamondplate: '다이아몬드 플레이트', carbon: '카본 트윌', weave: '평직', knit: '니트', leather: '가죽 엠보', dimples: '딤플', perforation: '타공', hex: '헥스 그리드', honeycomb: '허니콤', ribs: '리브 / 그루브', stripes: '스트라이프', grid: '그리드', checker: '체커', scales: '스케일', marble: '대리석 결', wood: '나뭇결', concrete: '콘크리트', terrazzo: '테라조', flake: '메탈 플레이크' };
-const TYPES = { plastic: '플라스틱', metal: '금속', paint: '페인트', metallicPaint: '메탈릭 페인트', glass: '유리 (솔리드)', translucent: '반투명', cloth: '천 · 벨벳', emissive: '발광 (라이트)', advanced: '고급 (모든 속성)' };
+const TYPES = { plastic: '플라스틱', metal: '금속', anisotropic: '이방성 금속 (헤어라인·브러시드)', paint: '페인트', metallicPaint: '메탈릭 페인트', glass: '유리 (솔리드)', liquid: '액체', gem: '보석 (젬스톤)', translucent: '반투명', cloth: '천 · 벨벳', thinFilm: '박막 (무지개 간섭)', emissive: '발광 (라이트)', flat: '플랫 (조명 무시 단색)', advanced: '고급 (모든 속성)' };
 const TYPE_FIELDS = {
   plastic: ['color', 'roughness', 'clearcoat', 'specular'],
   metal: ['color', 'roughness', 'anisotropy'],
+  anisotropic: ['color', 'roughness', 'anisotropy', 'anisotropyRotation'],
+  liquid: ['color', 'roughness', 'ior', 'transmission', 'thickness'],
+  gem: ['color', 'ior', 'roughness', 'thickness'],
+  thinFilm: ['color', 'metalness', 'roughness', 'iridescence', 'iridescenceIOR'],
+  flat: ['color'],
   paint: ['color', 'roughness', 'clearcoat', 'clearcoatRoughness'],
   metallicPaint: ['color', 'metalness', 'roughness', 'clearcoat', 'clearcoatRoughness'],
   glass: ['color', 'roughness', 'ior', 'transmission', 'thickness', 'thin'],
   translucent: ['color', 'roughness', 'transmission', 'ior', 'thickness', 'thin'],
   cloth: ['color', 'roughness', 'sheen', 'sheenRoughness'],
   emissive: ['color', 'emissive', 'emissiveIntensity'],
-  advanced: ['color', 'metalness', 'roughness', 'specular', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'thin', 'sheen', 'sheenRoughness', 'iridescence', 'anisotropy', 'emissive', 'emissiveIntensity', 'opacity'],
+  advanced: ['color', 'metalness', 'roughness', 'specular', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'thin', 'sheen', 'sheenRoughness', 'iridescence', 'iridescenceIOR', 'anisotropy', 'anisotropyRotation', 'emissive', 'emissiveIntensity', 'opacity'],
 };
 const TYPE_DEF = {
   plastic: { metalness: 0, transmission: 0, sheen: 0, emissiveIntensity: 0 }, metal: { metalness: 1, transmission: 0, sheen: 0, clearcoat: 0, emissiveIntensity: 0 },
   paint: { metalness: 0, transmission: 0, clearcoat: .8, emissiveIntensity: 0 }, metallicPaint: { metalness: .6, transmission: 0, clearcoat: 1, clearcoatRoughness: .03, emissiveIntensity: 0 },
   glass: { metalness: 0, transmission: 1, roughness: 0, ior: 1.5, emissiveIntensity: 0 }, translucent: { metalness: 0, transmission: .6, roughness: .45, emissiveIntensity: 0 },
   cloth: { metalness: 0, transmission: 0, roughness: 1, sheen: 1, sheenRoughness: .6, emissiveIntensity: 0 }, emissive: { emissiveIntensity: 4 }, advanced: {},
+  anisotropic: { metalness: 1, transmission: 0, sheen: 0, anisotropy: .9, roughness: .3, emissiveIntensity: 0 }, liquid: { metalness: 0, transmission: 1, roughness: 0, ior: 1.33, thickness: 10, emissiveIntensity: 0 },
+  gem: { metalness: 0, transmission: 1, roughness: 0, ior: 2.42, thickness: 5, emissiveIntensity: 0 }, thinFilm: { transmission: 0, iridescence: 1, iridescenceIOR: 1.6, roughness: .15, emissiveIntensity: 0 }, flat: { metalness: 0, transmission: 0, emissiveIntensity: 0 },
 };
-function baseDef() { return { name: '기본', type: 'plastic', color: '#cfcfcf', metalness: 0, roughness: .45, specular: 1, clearcoat: 0, clearcoatRoughness: .1, transmission: 0, ior: 1.5, thickness: 2, thin: false, sheen: 0, sheenRoughness: .5, iridescence: 0, iridescenceIOR: 1.3, anisotropy: 0, emissive: '#000000', emissiveIntensity: 0, opacity: 1, pattern: 'none', patColor: '', patScale: 10, patRot: 0, patDepth: .5, tex: null }; }
+function baseDef() { return { name: '기본', type: 'plastic', color: '#cfcfcf', metalness: 0, roughness: .45, specular: 1, clearcoat: 0, clearcoatRoughness: .1, transmission: 0, ior: 1.5, thickness: 2, thin: false, sheen: 0, sheenRoughness: .5, iridescence: 0, iridescenceIOR: 1.3, anisotropy: 0, anisotropyRotation: 0, emissive: '#000000', emissiveIntensity: 0, opacity: 1, pattern: 'none', patColor: '', patScale: 10, patRot: 0, patDepth: .5, tex: null, mapping: 'box', mapAxis: 'z', uvRepeat: 1 }; }
 function inferType(p) {
   if ((p.emissiveIntensity || 0) > 0 && p.emissive && p.emissive !== '#000000') return 'emissive';
   if ((p.transmission || 0) >= .85) return 'glass';
@@ -527,26 +540,28 @@ function imageFromURL(url) { if (_imgCache.has(url)) return _imgCache.get(url); 
 
 /* ---------- three.js materials (one per project material, shared by linked parts) ---------- */
 const TM = {};   // key -> MeshPhysicalMaterial
-function disposeTex(m) { for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) { m[k].dispose(); m[k] = null; } }
+function disposeTex(m) { for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap']) if (m[k]) { m[k].dispose(); m[k] = null; } }
 function applyDef(m, d, thin) {
   disposeTex(m);
   m.color.set(d.color); m.metalness = d.metalness; m.roughness = d.roughness; m.specularIntensity = d.specular ?? 1;
   m.clearcoat = d.clearcoat; m.clearcoatRoughness = d.clearcoatRoughness;
   m.transmission = d.transmission; m.ior = d.ior; m.thickness = (thin || d.thin) ? 0 : Math.max(.01, d.thickness);
-  m.attenuationColor.set(d.transmission > 0 && !(thin || d.thin) ? d.color : '#ffffff'); m.attenuationDistance = Infinity;
+  m.attenuationColor.set('#ffffff'); m.attenuationDistance = Infinity;
   m.sheen = d.sheen; m.sheenRoughness = d.sheenRoughness; m.sheenColor.set(d.color).lerp(new THREE.Color('#ffffff'), .4);
-  m.iridescence = d.iridescence; m.iridescenceIOR = d.iridescenceIOR || 1.3; m.anisotropy = d.anisotropy;
+  m.iridescence = d.iridescence; m.iridescenceIOR = d.iridescenceIOR || 1.3; m.anisotropy = d.anisotropy; m.anisotropyRotation = (d.anisotropyRotation || 0) * DEG;
   m.emissive.set(d.emissiveIntensity > 0 ? d.emissive : '#000000'); m.emissiveIntensity = d.emissiveIntensity;
   m.opacity = d.opacity ?? 1; m.transparent = (d.opacity ?? 1) < 1; m.side = THREE.DoubleSide;
-  const rep = 1 / Math.max(.05, d.patScale || 10), rot = (d.patRot || 0) * DEG;
+  if (d.type === 'flat') { m.color.set('#000000'); m.metalness = 0; m.roughness = 1; m.specularIntensity = 0; m.clearcoat = 0; m.sheen = 0; m.transmission = 0; m.emissive.set(d.color); m.emissiveIntensity = 1; }
+  const uvm = d.mapping === 'uv', rep = uvm ? (d.uvRepeat || 1) : 1 / Math.max(.05, d.patScale || 10), rot = (d.patRot || 0) * DEG;
   if (d.pattern && d.pattern !== 'none') {
     const tx = patternTextures(d);
-    m.map = canvasTex(tx.map, true, rep, rot); m.normalMap = canvasTex(tx.normal, false, rep, rot); m.normalScale.set(d.patDepth * 1.6, d.patDepth * 1.6);
+    if (d.type !== 'flat') m.map = canvasTex(tx.map, true, rep, rot); else m.emissiveMap = canvasTex(tx.map, true, rep, rot); m.normalMap = canvasTex(tx.normal, false, rep, rot); m.normalScale.set(d.patDepth * 1.6, d.patDepth * 1.6);
     if (['sandblast', 'brushed', 'hairline', 'flake'].includes(d.pattern)) { m.roughnessMap = canvasTex(tx.height, false, rep, rot); }
   }
   if (d.tex && d.tex.url) {
-    const trep = 1 / Math.max(.05, d.tex.scale || 50), trot = (d.tex.rot || 0) * DEG, url = d.tex.url;
-    imageFromURL(url).then(im => { if (!TMdefOf(m) || TMdefOf(m).tex?.url !== url) return; if (m.map) m.map.dispose(); const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(trep, trep); t.rotation = trot; t.center.set(.5, .5); t.needsUpdate = true; m.map = t; m.needsUpdate = true; markMats(); }).catch(() => { });
+    const trep = uvm ? (d.uvRepeat || 1) : 1 / Math.max(.05, d.tex.scale || 50), trot = (d.tex.rot || 0) * DEG, url = d.tex.url;
+    const slot = d.type === 'flat' ? 'emissiveMap' : 'map', owner = m.userData.key || m.userData.thumb;
+    imageFromURL(url).then(im => { const cur = m.userData.key ? TMdefOf(m) : m.userData.def; if (!cur || cur.tex?.url !== url || owner !== (m.userData.key || m.userData.thumb)) return; if (m[slot]) m[slot].dispose(); const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(trep, trep); t.rotation = trot; t.center.set(.5, .5); t.needsUpdate = true; m[slot] = t; m.needsUpdate = true; if (m.userData.key) markMats(); if (m.userData.onTex) m.userData.onTex(); }).catch(() => { });
   }
   m.envMapIntensity = 1; m.needsUpdate = true;
 }
@@ -558,7 +573,7 @@ function matFor(key) {
 function refreshMat(key) {
   const d = ST.mats[key]; if (!d) return;
   const users = ST.parts.filter(p => p.matKey === key), thin = users.some(p => !p.closed);
-  applyDef(matFor(key), d, thin); markMats(); thumbInvalidate(key);
+  applyDef(matFor(key), d, thin); users.forEach(applyMapping); markMats(); thumbInvalidate(key);
 }
 function newMatKey() { return 'm' + (ST.nextMat++); }
 function addMat(def) { const k = newMatKey(); ST.mats[k] = { ...def }; return k; }
@@ -629,6 +644,7 @@ function envThumb(tex, w = 160) {
   g.putImageData(I, 0, 0); return cv.toDataURL('image/jpeg', .85);
 }
 const ENV = { tex: null, cache: {}, thumbs: {}, user: [], ph: null, phCat: 'studio' };
+function customEnvTex(def) { const k = 'c:' + JSON.stringify(def); if (!ENV.cache[k]) { for (const key of Object.keys(ENV.cache)) if (key.startsWith('c:')) { ENV.cache[key].dispose(); delete ENV.cache[key]; } ENV.cache[k] = studioTexture(def); } return ENV.cache[k]; }
 function studioById(id) { return STUDIOS.find(s => s.id === id) || STUDIOS[0]; }
 function studioTex(id) { if (!ENV.cache['s:' + id]) ENV.cache['s:' + id] = studioTexture(studioById(id)); return ENV.cache['s:' + id]; }
 function studioThumb(id) { if (!ENV.thumbs['s:' + id]) ENV.thumbs['s:' + id] = envThumb(studioTexture(studioById(id), 256)); return ENV.thumbs['s:' + id]; }
@@ -660,6 +676,7 @@ async function applyEnv() {
   const E = ST.env; let tex = ENV.tex;
   try {
     if (E.kind === 'studio') tex = studioTex(E.id);
+    else if (E.kind === 'custom' && E.custom) tex = customEnvTex(E.custom);
     else if (E.kind === 'ph') { busy(true, `HDRI 내려받는 중… (${E.name})`); tex = await polyHavenTex(E.id, E.res || '1k'); }
     else if (E.kind === 'user') { const u = ENV.user.find(x => x.id === E.id); if (u) tex = u.tex; else { E.kind = 'studio'; E.id = 'startup'; tex = studioTex('startup'); } }
   } catch (e) { toast('HDRI를 불러오지 못했습니다: ' + e.message + ' — 내장 스튜디오를 사용합니다.'); E.kind = 'studio'; E.id = 'startup'; E.name = studioById('startup').name; tex = studioTex('startup'); }
@@ -679,12 +696,12 @@ async function applyEnv() {
 /* =========================================================
    GEOMETRY HELPERS — box-projected UVs (mm, like K·Rhino) + tangents
    ========================================================= */
-function boxUV(pos, nrm) {
-  const uv = new Float32Array(pos.length / 3 * 2);
+function boxUV(pos, nrm, off) {
+  const uv = new Float32Array(pos.length / 3 * 2), o = off || [0, 0, 0];
   for (let t = 0; t + 8 < pos.length; t += 9) {
     const nx = Math.abs(nrm[t] + nrm[t + 3] + nrm[t + 6]), ny = Math.abs(nrm[t + 1] + nrm[t + 4] + nrm[t + 7]), nz = Math.abs(nrm[t + 2] + nrm[t + 5] + nrm[t + 8]);
     const [a, b] = nz >= nx && nz >= ny ? [0, 1] : nx >= ny ? [1, 2] : [0, 2];
-    for (let k = 0; k < 3; k++) { const i = t + k * 3, j = (t / 3 + k) * 2; uv[j] = pos[i + a]; uv[j + 1] = pos[i + b]; }
+    for (let k = 0; k < 3; k++) { const i = t + k * 3, j = (t / 3 + k) * 2; uv[j] = pos[i + a] + o[a]; uv[j + 1] = pos[i + b] + o[b]; }
   }
   return uv;
 }
@@ -701,22 +718,45 @@ function flatTangents(pos, nrm, uv) {
   return tan;
 }
 /* any BufferGeometry → non-indexed with position, normal, box uv (+ original uv), tangent */
-function prepGeo(g) {
+function prepGeo(g, off) {
   if (g.index) g = g.toNonIndexed();
   for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
   if (!g.attributes.normal) g.computeVertexNormals();
   const pos = g.attributes.position.array, nrm = g.attributes.normal.array;
   if (g.attributes.uv) g.userData.uvOrig = g.attributes.uv.array.slice();
-  const uv = boxUV(pos, nrm); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  if (off) g.userData.off = off; const uv = boxUV(pos, nrm, g.userData.off); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(pos, nrm, uv), 4));
   g.computeBoundingBox(); g.computeBoundingSphere(); return g;
 }
+/* move the geometry so the part's pivot sits at its bounding-box centre (KeyShot-style move/rotate pivot); UVs keep the model-space phase */
+function centerGeo(g) { g.computeBoundingBox(); const c = g.boundingBox.getCenter(new THREE.Vector3()); if (c.lengthSq() > 0) { g.translate(-c.x, -c.y, -c.z); g.userData.off = c.toArray(); } else g.userData.off = [0, 0, 0]; g.computeBoundingSphere(); return c; }
 function geoFromArrays(pos, nrm) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos instanceof Float32Array ? pos : new Float32Array(pos), 3)); if (nrm && nrm.length === pos.length) g.setAttribute('normal', new THREE.BufferAttribute(nrm instanceof Float32Array ? nrm : new Float32Array(nrm), 3)); return g; }
-function setUVMode(part, mode) {
-  const g = part.mesh.geometry; part.uvMode = mode;
-  const uv = mode === 'uv' && g.userData.uvOrig ? g.userData.uvOrig : boxUV(g.attributes.position.array, g.attributes.normal.array);
-  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2)); g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(g.attributes.position.array, g.attributes.normal.array, g.attributes.uv.array), 4)); markScene();
+/* texture mapping types (KeyShot: box · planar · cylindrical · spherical · UV), in mm of the model */
+function mappedUV(g, mode, axis) {
+  const pos = g.attributes.position.array, nrm = g.attributes.normal.array, n = pos.length / 3;
+  if (mode === 'uv' && g.userData.uvOrig) return new Float32Array(g.userData.uvOrig);
+  const off = g.userData.off || [0, 0, 0];
+  if (mode === 'box' || !['planar', 'cyl', 'sph'].includes(mode)) return boxUV(pos, nrm, off);
+  const ax = { x: 0, y: 1, z: 2 }[axis] ?? 2, a = (ax + 1) % 3, b = (ax + 2) % 3; g.computeBoundingBox(); const c = g.boundingBox.getCenter(new THREE.Vector3()).toArray();
+  const uv = new Float32Array(n * 2);
+  if (mode === 'planar') { for (let i = 0; i < n; i++) { uv[i * 2] = pos[i * 3 + a] + off[a]; uv[i * 2 + 1] = pos[i * 3 + b] + off[b]; } return uv; }
+  let R = 0; for (let i = 0; i < n; i++) { const x = pos[i * 3 + a] - c[a], y = pos[i * 3 + b] - c[b], z = pos[i * 3 + ax] - c[ax]; R += mode === 'cyl' ? Math.hypot(x, y) : Math.hypot(x, y, z); } R = R / n || 1;
+  for (let t = 0; t < n; t += 3) {   // per triangle: keep the three u values on the same side of the seam
+    const us = [];
+    for (let k = 0; k < 3; k++) { const i = t + k, x = pos[i * 3 + a] - c[a], y = pos[i * 3 + b] - c[b], z = pos[i * 3 + ax] - c[ax], ang = Math.atan2(y, x);
+      us.push(ang); uv[i * 2 + 1] = mode === 'cyl' ? z : Math.asin(clamp(z / (Math.hypot(x, y, z) || 1), -1, 1)) * R; }
+    const m = us[0]; for (let k = 0; k < 3; k++) { let d = us[k] - m; if (d > Math.PI) us[k] -= 2 * Math.PI; else if (d < -Math.PI) us[k] += 2 * Math.PI; uv[(t + k) * 2] = us[k] * R; }
+  }
+  return uv;
 }
+function applyMapping(part) {
+  const g = part.mesh.geometry, d = ST.mats[part.matKey] || {}; const mode = d.mapping || 'box', axis = d.mapAxis || 'z';
+  const sig = mode === 'box' ? 'box' : mode === 'uv' ? 'uv' : mode + axis; if (part.uvSig === sig) return; part.uvSig = sig; part.uvMode = mode;
+  g.setAttribute('uv', new THREE.BufferAttribute(mappedUV(g, mode, axis), 2));
+  g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(g.attributes.position.array, g.attributes.normal.array, g.attributes.uv.array), 4));
+  if (g.boundsTree) g.boundsTree = null; markScene();
+}
+function setUVMode(part, mode) { const d = ST.mats[part.matKey]; if (d) d.mapping = mode; part.uvSig = null; applyMapping(part); }
 
 /* =========================================================
    SubD (Catmull-Clark with creases — same rules as K·Rhino)
@@ -822,28 +862,43 @@ let bvhLib = null; import('three-mesh-bvh').then(m => { bvhLib = m; THREE.Mesh.p
 function clearModel() {
   for (const p of ST.parts) { orient.remove(p.mesh); p.mesh.geometry.disposeBoundsTree?.(); p.mesh.geometry.dispose(); }
   ST.parts = []; for (const k of Object.keys(TM)) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
-  ST.mats = {}; ST.sel = null; ST.curMat = null; selOverlay();
+  ST.mats = {}; ST.sel = null; ST.curMat = null; ST.labels = []; ST.studios = []; ST.curStudio = null; selOverlay(); syncMoveTool();
 }
 function defSig(d) { const { name, ...r } = d; return JSON.stringify(r) + '|' + name; }
 function setModel(items, info, opts = {}) {
-  clearModel();
-  const sigMap = new Map();
+  const upd = !!(opts.update && ST.parts.length);
+  const old = upd ? ST.parts.map(p => ({ id: p.id, srcId: p.srcId, name: p.name, matKey: p.matKey, visible: p.visible, m: (p.mesh.updateMatrix(), p.mesh.matrix.clone()), c: p.c || [0, 0, 0], used: false })) : null;
+  removeLabelMeshes();
+  for (const p of ST.parts) { orient.remove(p.mesh); p.mesh.geometry.dispose(); }
+  ST.parts = []; ST.sel = null;
+  if (!upd) { for (const k of Object.keys(TM)) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; } ST.mats = {}; ST.curMat = null; ST.labels = []; ST.studios = []; ST.curStudio = null; }
+  const sigMap = new Map(); let kept = 0, added = 0;
   for (const it of items) {
     if (!it.geo || !it.geo.attributes.position || it.geo.attributes.position.count < 3) continue;
-    const geo = prepGeo(it.geo);
-    const sig = defSig(it.def); let key = sigMap.get(sig); if (!key) { key = addMat(it.def); sigMap.set(sig, key); }
-    const p = { id: ST.nextPart++, name: it.name || '부품', group: it.group || '모델', closed: !!it.closed, matKey: key, visible: it.visible !== false, uvMode: 'box' };
-    p.mesh = new THREE.Mesh(geo, matFor(key)); p.mesh.userData.part = p; p.mesh.visible = p.visible; orient.add(p.mesh); ST.parts.push(p);
+    const geo = prepGeo(it.geo), c = centerGeo(geo);
+    let m = null;
+    if (upd) m = old.find(o => !o.used && it.srcId != null && o.srcId === it.srcId) || old.find(o => !o.used && o.name === it.name) || null;
+    let key, id, vis = it.visible !== false;
+    if (m && ST.mats[m.matKey]) { m.used = true; key = m.matKey; id = m.id; vis = m.visible; kept++; }
+    else { const sig = defSig(it.def); key = sigMap.get(sig); if (!key) { key = addMat(it.def); sigMap.set(sig, key); } id = ST.nextPart++; added++; }
+    const p = { id, srcId: it.srcId ?? null, name: it.name || '부품', group: it.group || '모델', closed: !!it.closed, matKey: key, visible: vis, uvSig: 'box', c: c.toArray() };
+    p.mesh = new THREE.Mesh(geo, matFor(key)); p.mesh.userData.part = p; p.mesh.visible = p.visible; p.mesh.position.copy(c);
+    if (m) {   // keep the user's move/rotate: M_new = (M_old · T(-c_old)) · T(c_new); labels shift by the pivot change
+      const U = m.m.clone().multiply(new THREE.Matrix4().makeTranslation(-m.c[0], -m.c[1], -m.c[2]));
+      p.mesh.matrix.copy(U.multiply(new THREE.Matrix4().makeTranslation(c.x, c.y, c.z))); p.mesh.matrix.decompose(p.mesh.position, p.mesh.quaternion, p.mesh.scale);
+      for (const L of ST.labels) if (L.partId === id) { L.pos = [L.pos[0] + m.c[0] - c.x, L.pos[1] + m.c[1] - c.y, L.pos[2] + m.c[2] - c.z]; } }
+    orient.add(p.mesh); ST.parts.push(p);
   }
-  for (const p of ST.parts) { const d = ST.mats[p.matKey]; if (d.mapping === 'uv' && p.mesh.geometry.userData.uvOrig) setUVMode(p, 'uv'); }
+  if (upd) { gcMats(); ST.labels = ST.labels.filter(L => ST.parts.some(p => p.id === L.partId)); }
   Object.keys(ST.mats).forEach(refreshMat);
-  ST.model = info; ST.up = info.up || 'Z'; ST.unit = info.unit || 'mm';
-  $('docname').textContent = (info.name || '모델') + (info.format ? ` · ${info.format}` : '');
+  ST.model = upd ? { ...info, name: ST.model?.name || info.name } : info; ST.up = info.up || 'Z'; ST.unit = upd ? ST.unit : (info.unit || 'mm');
+  $('docname').textContent = (ST.model.name || '모델') + (ST.model.format ? ` · ${ST.model.format}` : '');
   $('welcome').style.display = ST.parts.length ? 'none' : 'flex';
-  applyOrientation(); if (!opts.keepCamera) fitCamera(true);
-  ST.undo = []; ST.redo = []; renderProj(); renderLib();
+  applyOrientation(); if (!opts.keepCamera && !upd) fitCamera(true);
+  ST.undo = []; ST.redo = []; syncMoveTool(); renderProj(); renderLib();
   const tris = ST.parts.reduce((a, p) => a + p.mesh.geometry.attributes.position.count / 3, 0);
-  toast(`${info.name || '모델'} — 부품 ${ST.parts.length}개, 삼각형 ${Math.round(tris).toLocaleString()}개`);
+  if (upd) toast(`지오메트리 업데이트 — 소재 유지 ${kept}개, 새 부품 ${added}개, 없어진 부품 ${old.filter(o => !o.used).length}개`, 4500);
+  else toast(`${info.name || '모델'} — 부품 ${ST.parts.length}개, 삼각형 ${Math.round(tris).toLocaleString()}개`);
   scheduleSave();
 }
 function applyOrientation() {
@@ -853,7 +908,7 @@ function applyOrientation() {
   if (box.isEmpty()) box.set(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 100, 50));
   modelRoot.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); modelRoot.updateMatrixWorld(true);
   ST.box = box.clone().translate(modelRoot.position);
-  rebuildGround(); placeAux(); selOverlay(); markScene();
+  rebuildGround(); buildLights(); buildLabels(); selOverlay(); markScene();
 }
 function modelSphere() { const s = new THREE.Sphere(); (ST.box || new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 100, 50))).getBoundingSphere(s); return s; }
 
@@ -893,9 +948,9 @@ const blurMat = new THREE.ShaderMaterial({ uniforms: { map: { value: null }, dir
       if (edge > 0.) { vec2 d = abs(vUv - .5) * 2.; float f = (1. - smoothstep(.75, 1., d.x)) * (1. - smoothstep(.75, 1., d.y)); c.rgb *= f; }
       gl_FragColor = c; }` });
 const quadGeo = new THREE.PlaneGeometry(2, 2), quadMesh = new THREE.Mesh(quadGeo, blurMat), quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); quadMesh.frustumCulled = false; quadScene.add(quadMesh);
-function bakeContactShadow(S, fall) {
+function bakeContactShadow(S, fall, cx = 0, cz = 0) {
   const N = 512, rtA = new THREE.WebGLRenderTarget(N, N, { type: THREE.HalfFloatType }), rtB = rtA.clone();
-  const cam = new THREE.OrthographicCamera(-S / 2, S / 2, S / 2, -S / 2, 0, fall); cam.position.set(0, -fall * .001, 0); cam.up.set(0, 0, 1); cam.lookAt(0, 1, 0); cam.updateMatrixWorld();
+  const cam = new THREE.OrthographicCamera(-S / 2, S / 2, S / 2, -S / 2, 0, fall); cam.position.set(cx, -fall * .001, cz); cam.up.set(0, 0, 1); cam.lookAt(cx, 1, cz); cam.updateMatrixWorld();
   const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { fall: { value: fall } },
     vertexShader: 'varying float vY; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: 'uniform float fall; varying float vY; void main(){ float a = 1. - smoothstep(0., fall, vY); a = a * a; gl_FragColor = vec4(a, a, a, 1.); }' });
@@ -921,11 +976,13 @@ function rebuildGround() {
   disposeGroup(groundG); if (!ST.parts.length || !ST.box) { markScene(); return; }
   const E = ST.env, size = ST.box.getSize(new THREE.Vector3()), R = modelSphere().radius;
   if (E.ground === 'contact') {
-    const S = Math.max(size.x, size.z) * 1.6 + size.y * .5, fall = Math.max(size.y * .55, R * .25);
-    const tex = bakeContactShadow(S, fall);
+    const live = new THREE.Box3(); for (const p of ST.parts) if (p.visible) live.expandByObject(p.mesh); if (live.isEmpty()) live.copy(ST.box);
+    const ls = live.getSize(new THREE.Vector3()), lc = live.getCenter(new THREE.Vector3());
+    const S = Math.max(ls.x, ls.z) * 1.6 + ls.y * .5, fall = Math.max(ls.y * .55, R * .25);
+    const tex = bakeContactShadow(S, fall, lc.x, lc.z);
     const m = new THREE.MeshPhysicalMaterial({ color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, transparent: true, opacity: E.shadowOpacity, alphaMap: tex, depthWrite: false, side: THREE.DoubleSide });
     m.castShadow = false;   // path tracer: never blocks light
-    const pl = new THREE.Mesh(new THREE.PlaneGeometry(S, S).rotateX(Math.PI / 2), m); pl.position.y = R * 2e-4; pl.renderOrder = -1; pl.userData.ground = true; groundG.add(pl);
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(S, S).rotateX(Math.PI / 2), m); pl.position.set(lc.x, R * 2e-4, lc.z); pl.renderOrder = -1; pl.userData.ground = true; groundG.add(pl);
   } else if (E.ground === 'floor') {
     const m = new THREE.MeshPhysicalMaterial({ color: E.floorColor, roughness: E.floorRough, metalness: 0, transparent: true, alphaMap: radialFade(E.floorFade), side: THREE.DoubleSide, depthWrite: true });
     const pl = new THREE.Mesh(new THREE.CircleGeometry(R * 9, 128).rotateX(-Math.PI / 2), m); pl.position.y = -R * 1e-4; pl.userData.ground = true; groundG.add(pl);
@@ -934,16 +991,6 @@ function rebuildGround() {
 }
 
 /* ---------- auxiliary area lights (key / fill / rim) ---------- */
-const AUX = {};
-for (const [k, az, el, d] of [['key', -45, 38, 2.4], ['fill', 65, 12, 3], ['rim', 165, 42, 2.4]]) { const l = new THREE.RectAreaLight(0xffffff, 5, 1, 1); l.userData = { az, el, d }; AUX[k] = l; auxG.add(l); }
-function placeAux() {
-  const s = modelSphere();
-  for (const k of ['key', 'fill', 'rim']) { const l = AUX[k], c = ST.light[k], { az, el, d } = l.userData;
-    l.position.set(s.center.x + Math.sin(az * DEG) * Math.cos(el * DEG) * s.radius * d, s.center.y + Math.sin(el * DEG) * s.radius * d, s.center.z + Math.cos(az * DEG) * Math.cos(el * DEG) * s.radius * d);
-    l.width = l.height = s.radius * 1.3; l.lookAt(s.center); l.visible = !!c.on; l.intensity = c.int; l.color.set(c.color); }
-  markLights();
-}
-
 /* =========================================================
    SELECTION OVERLAY (edges drawn after the path traced frame)
    ========================================================= */
@@ -961,13 +1008,14 @@ function selOverlay() {
   g.userData.part = p; selObj = g; overlay.add(g);
 }
 function drawOverlay() {
-  if (!selObj || ST.noOverlay) return;
-  selObj.matrix.copy(selObj.userData.part.mesh.matrixWorld); selObj.matrixWorldNeedsUpdate = true;
+  if (ST.noOverlay) return;
+  if (selObj) { selObj.matrix.copy(selObj.userData.part.mesh.matrixWorld); selObj.matrixWorldNeedsUpdate = true; }
+  else if (!helperG.children.length && !tc.enabled) return;
   const a = renderer.autoClear, tm = renderer.toneMapping; renderer.autoClear = false; renderer.toneMapping = THREE.NoToneMapping; renderer.clearDepth(); renderer.render(overlay, camera); renderer.autoClear = a; renderer.toneMapping = tm;
 }
 function select(id, openMat) {
   ST.sel = id; const p = ST.parts.find(x => x.id === id); if (p) ST.curMat = p.matKey;
-  selOverlay(); if (openMat) { ST.ptab = 'mat'; showProj(true); } renderProj();
+  selOverlay(); syncMoveTool(); if (openMat) { ST.ptab = 'mat'; showProj(true); } renderProj();
   if (p) status(`선택: ${p.name} — 소재 "${ST.mats[p.matKey]?.name}"`);
 }
 
@@ -1002,10 +1050,13 @@ async function importK3D(text, label, info = {}) {
       else { const sh = fromB64(o.b); const t = tessShape(sh, q); geo = geoFromArrays(t.pos, t.nrm); }
     } catch (e) { console.warn('object', o.id, e); continue; }
     const typeKo = { mesh: '메시', subd: 'SubD', brep: o.solid ? '솔리드' : '서피스' }[o.type];
-    items.push({ geo, name: o.name || `${typeKo} ${o.id}`, group: L ? L.name : '기본', closed: o.type === 'subd' ? true : o.type === 'brep' ? !!o.solid : !!o.closed, def: defFromK3D(o, L) });
+    items.push({ geo, srcId: o.id, name: o.name || `${typeKo} ${o.id}`, group: L ? L.name : '기본', closed: o.type === 'subd' ? true : o.type === 'brep' ? !!o.solid : !!o.closed, def: defFromK3D(o, L) });
   }
   busy(false);
-  setModel(items, { name: d.name && d.name !== 'Untitled' ? d.name : label, format: 'K·Rhino', up: 'Z', unit: 'mm', source: { kind: 'k3d', text: typeof text === 'string' ? text : JSON.stringify(text) }, ...info }, info.opts || {});
+  let opts = info.opts || {};
+  if (!opts.keepCamera && ST.parts.length && ST.model?.format === 'K·Rhino') { const a = await askUpdate(); if (!a) return false; if (a === 'update') opts = { ...opts, update: true }; }
+  setModel(items, { name: d.name && d.name !== 'Untitled' ? d.name : label, format: 'K·Rhino', up: 'Z', unit: 'mm', source: { kind: 'k3d', text: typeof text === 'string' ? text : JSON.stringify(text) }, ...info, opts: undefined }, opts);
+  return true;
 }
 function defFromThree(m, fallback) {
   const d = baseDef(); if (!m) return d; d.name = m.name || fallback || '기본';
@@ -1050,27 +1101,25 @@ async function importFile(file) {
   } catch (e) { console.error(e); toast('불러오기 실패: ' + (e.message || e), 5000); }
   finally { busy(false); }
 }
+function askUpdate() {
+  return new Promise(res => {
+    showModal('K·Rhino 모델 다시 받기', `<p>지금 장면에 K·Rhino 모델이 열려 있습니다. 어떻게 할까요?</p><p class="note"><b>지오메트리만 업데이트</b>: 바뀐 형상만 받아오고, K·Shot에서 지정한 소재·라벨·카메라·환경·스튜디오는 그대로 둡니다 (KeyShot의 "지오메트리 업데이트").<br><b>새 장면으로 열기</b>: K·Rhino의 소재로 처음부터 엽니다.</p>`,
+      [['취소', () => { closeModal(); res(null); }], ['새 장면으로 열기', () => { closeModal(); res('new'); }], ['지오메트리만 업데이트', () => { closeModal(); res('update'); }, 'pri']]);
+  });
+}
 async function importSTEP(text, name, opts = {}) {
   await loadKernel(); busy(true, 'STEP 변환 중…');
   await raf(); const shapes = stepShapes(text), items = [];
-  shapes.forEach((s, i) => { const t = tessShape(s, ST.quality); items.push({ geo: geoFromArrays(t.pos, t.nrm), name: `솔리드 ${i + 1}`, group: 'STEP', closed: true, def: baseDef() }); });
+  shapes.forEach((s, i) => { const t = tessShape(s, ST.quality); items.push({ geo: geoFromArrays(t.pos, t.nrm), srcId: i, name: `솔리드 ${i + 1}`, group: 'STEP', closed: true, def: baseDef() }); });
   setModel(items, { name, format: 'STEP', up: 'Z', unit: 'mm', source: { kind: 'step', text } }, opts);
 }
 /* re-tessellate with another mesh quality, keeping material assignments */
 async function retessellate() {
   const src = ST.model?.source; if (!src) return toast('이 형식은 메시 품질을 다시 계산할 수 없습니다.');
-  const keep = { mats: JSON.parse(JSON.stringify(ST.mats)), parts: ST.parts.map(p => ({ matKey: p.matKey, visible: p.visible, name: p.name })), nextMat: ST.nextMat, up: ST.up, unit: ST.unit, model: ST.model };
   try {
-    if (src.kind === 'k3d') await importK3D(src.text, ST.model.name, { opts: { keepCamera: true } });
-    else await importSTEP(src.text, ST.model.name, { keepCamera: true });
+    if (src.kind === 'k3d') await importK3D(src.text, ST.model.name, { opts: { keepCamera: true, update: true } });
+    else await importSTEP(src.text, ST.model.name, { keepCamera: true, update: true });
   } catch (e) { return toast('다시 계산 실패: ' + e.message); }
-  if (ST.parts.length === keep.parts.length) {
-    for (const k of Object.keys(TM)) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
-    ST.mats = keep.mats; ST.nextMat = keep.nextMat;
-    ST.parts.forEach((p, i) => { p.matKey = keep.parts[i].matKey; p.visible = keep.parts[i].visible; p.mesh.visible = p.visible; p.mesh.material = matFor(p.matKey); });
-    Object.keys(ST.mats).forEach(refreshMat);
-  }
-  ST.up = keep.up; ST.unit = keep.unit; ST.model = { ...keep.model, source: ST.model.source }; applyOrientation(); renderProj(); markScene();
 }
 /* K·Rhino autosave (same site → same IndexedDB / localStorage) */
 async function readRhinoAutosave() {
@@ -1088,7 +1137,7 @@ async function importFromRhino() {
   busy(true, 'K·Rhino 자동 저장 확인 중…');
   const snap = await readRhinoAutosave();
   if (!snap || !snap.doc) { busy(false); return showModal('K·Rhino 최근 작업', `<p>이 브라우저에서 K·Rhino의 자동 저장 기록을 찾지 못했습니다.</p><p class="note">같은 브라우저에서 <b>kyuil71.github.io/programs/3d-modeling</b>을 열어 모델링하면 작업이 자동 저장되고, 여기서 바로 불러올 수 있습니다.<br>다른 PC에서 작업했다면 K·Rhino에서 <b>파일 ▸ Save</b>로 <code>.k3d.json</code>을 저장한 뒤 [가져오기]로 여세요.</p>`, [['K·Rhino 열기', () => window.open('../3d-modeling/', '_blank')], ['닫기', closeModal, 'pri']]); }
-  try { const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString('ko-KR') : ''; await importK3D(snap.doc, 'K·Rhino 최근 작업', { savedAt: snap.savedAt }); if (when) toast(`K·Rhino 최근 작업을 불러왔습니다 (${when} 저장)`); }
+  try { const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString('ko-KR') : ''; const ok = await importK3D(snap.doc, 'K·Rhino 최근 작업', { savedAt: snap.savedAt }); if (ok && when) toast(`K·Rhino 최근 작업을 불러왔습니다 (${when} 저장)`); }
   catch (e) { toast('K·Rhino 작업을 불러오지 못했습니다: ' + e.message, 5000); }
   finally { busy(false); }
 }
@@ -1112,13 +1161,18 @@ function demoModel() {
    UNDO (materials, assignments, visibility)
    ========================================================= */
 let _lastUndo = 0;
-function snapState() { return { mats: JSON.parse(JSON.stringify(ST.mats)), nextMat: ST.nextMat, parts: ST.parts.map(p => [p.id, p.matKey, p.visible]) }; }
+function snapState() { return { mats: JSON.parse(JSON.stringify(ST.mats)), nextMat: ST.nextMat, parts: ST.parts.map(p => [p.id, p.matKey, p.visible, (p.mesh.updateMatrix(), p.mesh.matrix.toArray())]), labels: JSON.parse(JSON.stringify(ST.labels)), env: JSON.parse(JSON.stringify(ST.env)), lights: JSON.parse(JSON.stringify(ST.lights)) }; }
 function pushUndo(coalesce) { const now = performance.now(); if (coalesce && now - _lastUndo < 900) { _lastUndo = now; return; } _lastUndo = now; ST.undo.push(snapState()); if (ST.undo.length > 80) ST.undo.shift(); ST.redo = []; }
-function restoreState(s) {
+function restoreState(s, matsOnly) {
   for (const k of Object.keys(TM)) if (!s.mats[k]) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
   ST.mats = JSON.parse(JSON.stringify(s.mats)); ST.nextMat = s.nextMat;
-  const m = new Map(s.parts.map(([id, k, v]) => [id, [k, v]])); for (const p of ST.parts) { const r = m.get(p.id); if (!r) continue; p.matKey = r[0]; p.visible = r[1]; p.mesh.visible = r[1]; p.mesh.material = matFor(r[0]); }
-  Object.keys(ST.mats).forEach(refreshMat); selOverlay(); markScene(); renderProj(); scheduleSave();
+  const m = new Map(s.parts.map(([id, k, v, xf]) => [id, [k, v, xf]]));
+  for (const p of ST.parts) { const r = m.get(p.id); if (!r) continue; if (!ST.mats[r[0]]) continue; p.matKey = r[0]; p.visible = r[1]; p.mesh.visible = r[1]; p.mesh.material = matFor(r[0]); if (r[2]) { p.mesh.matrix.fromArray(r[2]); p.mesh.matrix.decompose(p.mesh.position, p.mesh.quaternion, p.mesh.scale); } }
+  for (const p of ST.parts) if (!ST.mats[p.matKey]) { p.matKey = addMat(baseDef()); p.mesh.material = matFor(p.matKey); }
+  if (s.labels) ST.labels = JSON.parse(JSON.stringify(s.labels));
+  if (!matsOnly && s.env && JSON.stringify(s.env) !== JSON.stringify(ST.env)) { for (const k of Object.keys(ST.env)) if (!(k in s.env)) delete ST.env[k]; Object.assign(ST.env, JSON.parse(JSON.stringify(s.env))); applyEnv().then(() => { rebuildGround(); if (LIB.tab === 'env') renderLib(); }); }
+  if (!matsOnly && s.lights && JSON.stringify(s.lights) !== JSON.stringify(ST.lights)) { ST.lights = JSON.parse(JSON.stringify(s.lights)); buildLights(); }
+  Object.keys(ST.mats).forEach(refreshMat); buildLabels(); selOverlay(); syncMoveTool(); markScene(); groundSoon(); renderProj(); scheduleSave();
 }
 function undo() { if (!ST.undo.length) return toast('더 이상 취소할 작업이 없습니다.'); ST.redo.push(snapState()); restoreState(ST.undo.pop()); toast('실행 취소'); }
 function redo() { if (!ST.redo.length) return; ST.undo.push(snapState()); restoreState(ST.redo.pop()); toast('다시 실행'); }
@@ -1136,7 +1190,7 @@ function assignDef(part, def, all) {
 }
 function assignColor(part, color) { pushUndo(); const d = ST.mats[part.matKey]; d.color = color; if (d.pattern !== 'none') d.patColor = '#' + new THREE.Color(color).multiplyScalar(.55).getHexString(); refreshMat(part.matKey); ST.curMat = part.matKey; renderProj(); scheduleSave(); status(`색상 ${color} → 소재 "${d.name}" (부품 ${usersOf(part.matKey).length}개)`); }
 function unlinkPart(part) { const users = usersOf(part.matKey); if (users.length < 2) return; pushUndo(); const d = { ...ST.mats[part.matKey], name: ST.mats[part.matKey].name + ' 사본' }; const k = addMat(d); part.matKey = k; part.mesh.material = matFor(k); refreshMat(k); ST.curMat = k; markScene(); renderProj(); scheduleSave(); toast(`"${part.name}"에 독립 소재를 만들었습니다.`); }
-function setVisible(parts, v) { pushUndo(); for (const p of parts) { p.visible = v; p.mesh.visible = v; } if (ST.sel && !v && parts.some(p => p.id === ST.sel)) ST.sel = null; selOverlay(); markScene(); renderProj(); scheduleSave(); }
+function setVisible(parts, v) { pushUndo(); for (const p of parts) { p.visible = v; p.mesh.visible = v; } if (ST.sel && !v && parts.some(p => p.id === ST.sel)) ST.sel = null; selOverlay(); syncMoveTool(); markScene(); groundSoon(); renderProj(); scheduleSave(); }
 
 /* =========================================================
    PICKING / POINTER
@@ -1147,20 +1201,28 @@ function pick(cx, cy) {
   ray.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
   const meshes = ST.parts.filter(p => p.visible).map(p => p.mesh);
   if (bvhLib) for (const m of meshes) if (!m.geometry.boundsTree) m.geometry.boundsTree = new bvhLib.MeshBVH(m.geometry);
-  const hit = ray.intersectObjects(meshes, false)[0]; return hit ? { part: hit.object.userData.part, point: hit.point, dist: hit.distance } : null;
+  const hit = ray.intersectObjects(meshes, false)[0]; if (!hit) return null;
+  const n = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
+  return { part: hit.object.userData.part, point: hit.point, dist: hit.distance, normal: n };
 }
 const PD = { x: 0, y: 0, moved: false, btn: -1 };
-canvas.addEventListener('pointerdown', e => { PD.x = e.clientX; PD.y = e.clientY; PD.moved = false; PD.btn = e.button; hideCtx(); hideMenu(); });
+canvas.addEventListener('pointerdown', e => { PD.x = e.clientX; PD.y = e.clientY; PD.moved = false; PD.btn = e.button; PD.gizmo = !!(tc.enabled && tc.axis); hideCtx(); hideMenu(); });
 canvas.addEventListener('pointermove', e => { if (PD.btn >= 0 && Math.hypot(e.clientX - PD.x, e.clientY - PD.y) > 4) PD.moved = true; });
 canvas.addEventListener('pointerup', e => {
-  const b = PD.btn; PD.btn = -1; if (PD.moved || b !== 0) return;
+  const b = PD.btn; PD.btn = -1; if (PD.moved || b !== 0 || PD.gizmo) return;
   const h = pick(e.clientX, e.clientY);
+  if (ST.tool === 'label') { if (!h) return toast('라벨을 붙일 부품을 클릭하세요.'); const pl = _pendingLabel; setTool(null); if (!pl) return;
+    if (pl.relocate) { pushUndo(); const L = pl.relocate, inv = h.part.mesh.matrixWorld.clone().invert(); L.partId = h.part.id; L.pos = h.point.clone().applyMatrix4(inv).toArray(); L.nrm = h.normal.clone().transformDirection(inv).toArray(); buildLabels(); select(h.part.id); scheduleSave(); return; }
+    addLabelAt(h.part, h, pl.url, pl.aspect, pl.name); return; }
+  if (ST.tool === 'highlight') { setTool(null); if (h) setHighlightAt(h); return; }
+  if (e.shiftKey && h) { copyMaterial(h.part); return; }
   if (ST.tool === 'focus') { if (h) { ST.cam.focus = Math.round(h.dist); ST.cam.focusSet = true; if (!ST.cam.dof) ST.cam.dof = true; applyCamProps(); toast(`초점: ${h.part.name} (${Math.round(h.dist)} mm)`); renderProj(); } setTool(null); return; }
   select(h ? h.part.id : null);
 });
 canvas.addEventListener('dblclick', e => { const h = pick(e.clientX, e.clientY); if (h) select(h.part.id, true); });
-canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (PD.moved) return; const h = pick(e.clientX, e.clientY); showCtx(e.clientX, e.clientY, h && h.part); });
-function setTool(t) { ST.tool = t; $('tb-focus').classList.toggle('on', t === 'focus'); canvas.style.cursor = t === 'focus' ? 'crosshair' : ''; const hn = $('hint'); hn.style.display = t ? 'block' : 'none'; if (t === 'focus') hn.textContent = '초점을 맞출 지점을 클릭하세요 (Esc 취소)'; }
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (PD.moved) return; const h = pick(e.clientX, e.clientY); if (e.shiftKey && h) { pasteMaterial(h.part); select(h.part.id); return; } showCtx(e.clientX, e.clientY, h && h.part); });
+function setTool(t) { ST.tool = t; $('tb-focus').classList.toggle('on', t === 'focus'); canvas.style.cursor = t ? 'crosshair' : ''; const hn = $('hint'); hn.style.display = t ? 'block' : 'none';
+  hn.textContent = { focus: '초점을 맞출 지점을 클릭하세요 (Esc 취소)', label: '라벨을 붙일 위치를 부품 위에서 클릭하세요 (Esc 취소)', highlight: '반사 하이라이트를 보낼 지점을 클릭하세요 (Esc 취소)' }[t] || ''; if (!t) _pendingLabel = null; }
 
 /* drag & drop: library items and files */
 let DRAG = null;
@@ -1173,12 +1235,14 @@ vpw.addEventListener('dragover', e => {
   if (DRAG.kind === 'env') { hn.style.display = 'block'; hn.textContent = `환경: ${DRAG.name}`; return; }
   const h = pick(e.clientX, e.clientY); hn.style.display = 'block';
   hn.textContent = h ? `${DRAG.label} → ${h.part.name}${e.shiftKey ? ` (같은 소재 ${usersOf(h.part.matKey).length}개 모두)` : ''}` : `${DRAG.label} — 부품 위에 놓으세요`;
-  if (h && ST.sel !== h.part.id) { ST.sel = h.part.id; selOverlay(); }
+  if (h && ST.sel !== h.part.id) { ST.sel = h.part.id; selOverlay(); syncMoveTool(); }
 });
 vpw.addEventListener('dragleave', e => { if (e.target === vpw || !vpw.contains(e.relatedTarget)) { vpw.classList.remove('drop'); $('hint').style.display = 'none'; } });
 vpw.addEventListener('drop', e => {
   e.preventDefault(); vpw.classList.remove('drop'); $('hint').style.display = 'none';
-  if (e.dataTransfer.files && e.dataTransfer.files.length) { importFile(e.dataTransfer.files[0]); return; }
+  if (e.dataTransfer.files && e.dataTransfer.files.length) { const f = e.dataTransfer.files[0];
+    if (/^image\//.test(f.type)) { const h = pick(e.clientX, e.clientY); if (!h) return toast('이미지를 부품 위에 놓으면 라벨로 붙습니다.'); readImageFile(f).then(img => addLabelAt(h.part, h, img.url, img.aspect, img.name)); return; }
+    importFile(f); return; }
   const it = DRAG; DRAG = null; if (!it) return; dropItem(it, e.clientX, e.clientY, e.shiftKey);
 });
 function dropItem(it, x, y, shift) {
@@ -1202,7 +1266,7 @@ function layoutViewport() {
   w = Math.floor(w); h = Math.floor(h);
   const scale = ST.light.res === 'hidpi' ? Math.min(2, devicePixelRatio || 1) : ST.light.res;
   const key = [w, h, scale].join(); if (key === _vpSize) return; _vpSize = key;
-  renderer.setPixelRatio(scale); renderer.setSize(w, h, true);
+  renderer.setPixelRatio(scale); renderer.setSize(w, h, true); const fr = $('vpframe'); if (fr) { fr.style.width = w + 'px'; fr.style.height = h + 'px'; } updatePostFX(); drawGuides();
   camera.aspect = w / h; camera.setFocalLength(ST.cam.focal); camera.updateProjectionMatrix(); markCam();
 }
 new ResizeObserver(() => layoutViewport()).observe(vpw);
@@ -1223,7 +1287,7 @@ function frame() {
   requestAnimationFrame(frame);
   processThumbs();
   if (RENDERING) return;
-  if (ST.mode === 'pt' && pt) {
+  if (ST.mode === 'pt' && pt && !ST.dragging) {
     try {
       if (RT.sceneDirty) { pt.setScene(scene, camera); RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false; resetTimer(); }
       else {
@@ -1243,7 +1307,7 @@ function frame() {
 }
 function setMode(m) { if (m === 'pt' && !pt) return toast('이 브라우저에서는 패스 트레이서를 쓸 수 없습니다 (WebGL2 필요).'); ST.mode = m; markScene(); syncToolbar(); renderProj(); scheduleSave(); }
 function syncToolbar() {
-  $('tb-perf').classList.toggle('on', ST.mode === 'raster'); $('tb-pause').classList.toggle('on', ST.paused); $('tb-dn').classList.toggle('on', ST.img.denoise); $('tb-lock').classList.toggle('on', ST.cam.locked);
+  $('tb-guide').classList.toggle('on', ST.guide !== 'none'); $('tb-move').classList.toggle('on', ST.moveTool); $('tb-perf').classList.toggle('on', ST.mode === 'raster'); $('tb-pause').classList.toggle('on', ST.paused); $('tb-dn').classList.toggle('on', ST.img.denoise); $('tb-lock').classList.toggle('on', ST.cam.locked);
   const m = $('st-mode'); m.textContent = ST.mode === 'pt' ? (ST.paused ? '일시정지' : '패스 트레이싱') : '성능 모드'; m.classList.toggle('pt', ST.mode === 'pt');
   $('main').classList.contains('nolib') ? $('rb-lib').classList.remove('on') : $('rb-lib').classList.add('on');
   $('main').classList.contains('noproj') ? $('rb-proj').classList.remove('on') : $('rb-proj').classList.add('on');
@@ -1258,53 +1322,45 @@ function applyImage() {
    ========================================================= */
 const RJ = { cancel: false };
 async function runRender(o) {
-  if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
-  if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  if (!PT) { toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.'); return null; }
+  if (!ST.parts.length) { toast('먼저 모델을 불러오세요.'); return null; }
   const W = o.w, H = o.h; RENDERING = true; RJ.cancel = false;
-  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-  let r2, p2; const prevBg = scene.background, t0 = performance.now(), sel = ST.sel;
-  renderModal(o, cv);
+  let os = null, rec = null; const prevBg = scene.background, t0 = performance.now();
+  renderModal(o, null, o.queue ? `렌더 큐 ${o.queue.i + 1}/${o.queue.n} — ${o.name}` : null);
   try {
-    r2 = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: true, preserveDrawingBuffer: true });
-    r2.setPixelRatio(1); r2.setSize(W, H, false); r2.outputColorSpace = THREE.SRGBColorSpace; r2.toneMapping = renderer.toneMapping; r2.toneMappingExposure = renderer.toneMappingExposure; r2.setClearColor(0, 0);
-    const cam2 = camera.clone(); cam2.aspect = W / H; cam2.setFocalLength(ST.cam.focal); cam2.updateProjectionMatrix();
     if (o.alpha) scene.background = null;
-    p2 = new PT.WebGLPathTracer(r2);
-    p2.bounces = ST.light.bounces; p2.transmissiveBounces = ST.light.transBounces; p2.filterGlossyFactor = ST.light.filterGlossy;
-    p2.minSamples = 1; p2.renderDelay = 0; p2.fadeDuration = 0; p2.dynamicLowRes = false; p2.rasterizeScene = false; p2.textureSize.set(2048, 2048);
-    const tiles = Math.max(1, Math.ceil(Math.sqrt(W * H / (1280 * 720)))); p2.tiles.set(tiles, tiles);
-    if (o.denoise) { const dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: true }); dn.sigma = 4; dn.kSigma = 1; dn.threshold = .02; o._dn = dn; }
-    const prevCb = p2.renderToCanvasCallback;
-    p2.renderToCanvasCallback = (target, r, quad) => { if (o._dn && o._final) { o._dn.map = target.texture; const m = quad.material; quad.material = o._dn; quad.render(r); quad.material = m; } else prevCb(target, r, quad); };
+    os = makeOffscreen(W, H, o);
+    const wrap = document.querySelector('#mbody .rprev'); os.cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.cv);
     $('rj-st').textContent = '장면 준비 중 (BVH 생성)…'; await raf();
-    p2.setScene(scene, cam2);
-    let last = 0;
-    while (!RJ.cancel && p2.samples < o.samples) {
-      p2.renderSample();
+    os.p2.setScene(scene, os.cam2);
+    const timeMode = o.limit === 'time', goal = timeMode ? o.seconds * 1000 : o.samples; let last = 0;
+    const doneFn = () => timeMode ? performance.now() - t0 >= goal : os.p2.samples >= goal;
+    while (!RJ.cancel && !doneFn()) {
+      os.p2.renderSample();
       const now = performance.now();
-      if (now - last > 250) { last = now; const s = p2.samples, el = (now - t0) / 1000, eta = s > .5 ? el / s * (o.samples - s) : 0;
-        $('rj-bar').style.width = (s / o.samples * 100).toFixed(1) + '%'; $('rj-st').textContent = `${Math.floor(s)} / ${o.samples} 샘플 · ${el.toFixed(0)}초 경과${eta ? ' · 약 ' + Math.ceil(eta) + '초 남음' : ''}`; await raf(); }
+      if (now - last > 250) { last = now; const s = os.p2.samples, el = (now - t0) / 1000, frac = timeMode ? el * 1000 / goal : s / goal, eta = frac > .005 ? el / frac * (1 - frac) : 0;
+        $('rj-bar').style.width = (Math.min(1, frac) * 100).toFixed(1) + '%'; $('rj-st').textContent = `${Math.floor(s)}${timeMode ? '' : ' / ' + goal} 샘플 · ${el.toFixed(0)}초 경과${eta ? ' · 약 ' + Math.ceil(eta) + '초 남음' : ''}`; await raf(); }
     }
-    if (RJ.cancel && p2.samples < 1) throw new Error('취소됨');
-    o._final = true; p2.pausePathTracing = true; p2.renderSample();
-    const type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
-    const blob = await new Promise(res => cv.toBlob(res, type, .95));
-    const url = URL.createObjectURL(blob), name = `${o.name}.${o.format}`, el = (performance.now() - t0) / 1000;
-    const rec = { url, name, w: W, h: H, samples: Math.floor(p2.samples), time: el, at: new Date() }; ST.renders.unshift(rec);
-    $('rj-bar').style.width = '100%'; $('rj-st').textContent = `완료 — ${rec.samples} 샘플 · ${el.toFixed(1)}초${RJ.cancel ? ' (중단됨, 현재까지 결과 저장)' : ''}`;
-    renderDone(rec);
-  } catch (e) { console.error(e); $('rj-st').textContent = '렌더 실패: ' + (e.message || e); }
-  finally {
-    if (o._dn) o._dn.dispose();
-    try { p2 && p2.dispose(); } catch (e) { }
-    try { r2 && (r2.dispose(), r2.forceContextLoss()); } catch (e) { }
-    scene.background = prevBg; RENDERING = false; ST.sel = sel; markScene();
-  }
+    if (os.p2.samples < 1) throw new Error(RJ.cancel ? '취소됨' : '샘플을 렌더하지 못했습니다');
+    os.finalize();
+    const out = postProcess(os.cv), type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
+    if (o.format === 'jpg') { const g = out.getContext('2d'); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); }
+    const blob = await canvasBlob(out, type, .95), name = `${o.name}.${o.format}`, secs = (performance.now() - t0) / 1000;
+    let passes = [];
+    if (o.passes && o.passes.length) { $('rj-st').textContent = '렌더 패스 만드는 중…'; await raf(); passes = await renderPasses(W, H, os.cam2, o.passes, o.name); }
+    rec = { url: URL.createObjectURL(blob), blob, name, w: W, h: H, samples: Math.floor(os.p2.samples), time: secs, at: new Date(), passes };
+    ST.renders.unshift(rec); if (ST.renders.length > 40) URL.revokeObjectURL(ST.renders.pop().url);
+    $('rj-bar').style.width = '100%'; $('rj-st').textContent = `완료 — ${rec.samples} 샘플 · ${secs.toFixed(1)}초${RJ.cancel ? ' (중단됨, 그때까지의 결과)' : ''}${passes.length ? ` · 패스 ${passes.length}개` : ''}`;
+    if (!o.queue) await renderDone(rec);
+  } catch (e) { console.error(e); $('rj-st').textContent = '렌더 실패: ' + (e.message || e); const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex'; f.append(el('button', { class: 'btn', onclick: closeModal }, '닫기')); }
+  finally { os && os.dispose(); scene.background = prevBg; RENDERING = false; markScene(); }
+  return rec;
 }
 function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 async function screenshot() {
-  ST.noOverlay = true; await raf(); await raf();
-  canvas.toBlob(b => { const n = `${(ST.model?.name || 'kshot').replace(/[^\w가-힣 .-]/g, '_')} 스크린샷.png`; download(URL.createObjectURL(b), n); ST.noOverlay = false; toast('스크린샷을 저장했습니다.'); }, 'image/png');
+  ST.noOverlay = true; helperG.visible = false; tc.getHelper().visible = false; await raf(); await raf();
+  const out = postProcess(canvas); ST.noOverlay = false; helperG.visible = true; syncMoveTool();
+  const b = await canvasBlob(out), n = `${(ST.model?.name || 'kshot').replace(/[^\w가-힣 .-]/g, '_')} 스크린샷.png`; download(URL.createObjectURL(b), n); toast('스크린샷을 저장했습니다.');
 }
 
 /* =========================================================
@@ -1312,25 +1368,32 @@ async function screenshot() {
    ========================================================= */
 function projectSnapshot() {
   return { app: 'K-Shot', version: 1, savedAt: Date.now(), model: ST.model ? { ...ST.model } : null,
-    parts: ST.parts.map(p => ({ id: p.id, name: p.name, group: p.group, closed: p.closed, matKey: p.matKey, visible: p.visible, uvMode: p.uvMode, pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null })),
-    mats: ST.mats, nextMat: ST.nextMat, nextPart: ST.nextPart, env: { ...ST.env, kind: ST.env.kind === 'user' ? 'studio' : ST.env.kind, id: ST.env.kind === 'user' ? 'startup' : ST.env.id }, light: ST.light, cam: { ...ST.cam, view: camSnapshot() }, img: ST.img, up: ST.up, unit: ST.unit, quality: ST.quality, mode: ST.mode };
+    parts: ST.parts.map(p => ({ id: p.id, srcId: p.srcId, c: p.c, name: p.name, group: p.group, closed: p.closed, matKey: p.matKey, visible: p.visible, xf: (p.mesh.updateMatrix(), p.mesh.matrix.toArray()), pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null })),
+    mats: ST.mats, nextMat: ST.nextMat, nextPart: ST.nextPart, env: { ...ST.env, kind: ST.env.kind === 'user' ? 'studio' : ST.env.kind, id: ST.env.kind === 'user' ? 'startup' : ST.env.id, name: ST.env.kind === 'user' ? '스타트업 스튜디오' : ST.env.name }, light: ST.light, lights: ST.lights, nextLight: ST.nextLight, labels: ST.labels, nextLabel: ST.nextLabel,
+    studios: ST.studios, nextStudio: ST.nextStudio, post: ST.post, guide: ST.guide, safe: ST.safe, cam: { ...ST.cam, view: camSnapshot() }, img: ST.img, up: ST.up, unit: ST.unit, quality: ST.quality, mode: ST.mode };
 }
 async function restoreProject(s, opts = {}) {
   clearModel();
-  Object.assign(ST.env, s.env || {}); Object.assign(ST.light, s.light || {}); Object.assign(ST.img, s.img || {}); const cv = s.cam?.view; Object.assign(ST.cam, s.cam || {}); delete ST.cam.view;
-  ST.mats = s.mats || {}; ST.nextMat = s.nextMat || 1; ST.nextPart = s.nextPart || 1; ST.up = s.up || 'Z'; ST.unit = s.unit || 'mm'; ST.quality = s.quality || 'high'; ST.model = s.model;
+  Object.assign(ST.env, s.env || {}); const ol = { ...(s.light || {}) }; for (const k of ['key', 'fill', 'rim']) delete ol[k]; Object.assign(ST.light, ol);
+  ST.lights = s.lights || []; ST.nextLight = s.nextLight || (Math.max(0, ...ST.lights.map(l => l.id)) + 1);
+  if (!s.lights && s.light) { const L0 = s.light || {}; [['key', '키 라이트', -45, 38, 2.4], ['fill', '필 라이트', 65, 12, 3], ['rim', '림 라이트', 165, 42, 2.4]].forEach(([k, n, az, el, d]) => { if (L0[k] && L0[k].on) ST.lights.push(newLight('area', { name: n, az, el, dist: d, int: L0[k].int, color: L0[k].color, size: 1.3 })); }); }
+  ST.labels = s.labels || []; ST.nextLabel = s.nextLabel || (Math.max(0, ...ST.labels.map(l => l.id)) + 1);
+  if (s.post) Object.assign(ST.post, s.post); ST.guide = s.guide || 'none'; ST.safe = !!s.safe; Object.assign(ST.img, s.img || {}); const cv = s.cam?.view; Object.assign(ST.cam, s.cam || {}); delete ST.cam.view;
+  const studios = s.studios || []; ST.mats = s.mats || {}; ST.nextMat = s.nextMat || 1; ST.nextPart = s.nextPart || 1; ST.up = s.up || 'Z'; ST.unit = s.unit || 'mm'; ST.quality = s.quality || 'high'; ST.model = s.model;
   if (s.mode && (s.mode === 'raster' || pt)) ST.mode = s.mode;
   for (const q of s.parts || []) {
     const g = geoFromArrays(q.pos, q.nrm); if (q.uvOrig) g.setAttribute('uv', new THREE.BufferAttribute(q.uvOrig instanceof Float32Array ? q.uvOrig : new Float32Array(q.uvOrig), 2));
-    const geo = prepGeo(g); const p = { id: q.id, name: q.name, group: q.group, closed: q.closed, matKey: q.matKey, visible: q.visible !== false, uvMode: 'box' };
+    const geo = prepGeo(g, q.c || [0, 0, 0]); geo.computeBoundingSphere(); const p = { id: q.id, srcId: q.srcId ?? null, name: q.name, group: q.group, closed: q.closed, matKey: q.matKey, visible: q.visible !== false, uvSig: 'box', c: q.c || [0, 0, 0] };
     if (!ST.mats[p.matKey]) p.matKey = addMat(baseDef());
     p.mesh = new THREE.Mesh(geo, matFor(p.matKey)); p.mesh.userData.part = p; p.mesh.visible = p.visible; orient.add(p.mesh); ST.parts.push(p);
-    if (q.uvMode === 'uv') setUVMode(p, 'uv');
+    if (q.xf) { p.mesh.matrix.fromArray(q.xf); p.mesh.matrix.decompose(p.mesh.position, p.mesh.quaternion, p.mesh.scale); }
+    if (q.uvMode === 'uv' && ST.mats[p.matKey]) ST.mats[p.matKey].mapping = 'uv';
   }
+  ST.studios = studios; ST.nextStudio = s.nextStudio || (Math.max(0, ...studios.map(x => x.id)) + 1);
   Object.keys(ST.mats).forEach(refreshMat);
   $('docname').textContent = ST.model ? (ST.model.name || '모델') + (ST.model.format ? ` · ${ST.model.format}` : '') : '모델 없음';
   $('welcome').style.display = ST.parts.length ? 'none' : 'flex';
-  applyImage(); applyOrientation(); await applyEnv(); placeAux();
+  applyImage(); applyOrientation(); await applyEnv(); updatePostFX(); drawGuides();
   if (cv) camRestore(cv); else fitCamera(true);
   ST.undo = []; ST.redo = []; syncToolbar(); renderProj(); renderLib();
 }
@@ -1353,13 +1416,353 @@ const AS = { db: null, t: 0, ready: false };
 function idb() { if (AS.db) return Promise.resolve(AS.db); return new Promise((res, rej) => { try { const r = indexedDB.open('k-shot', 1); r.onupgradeneeded = () => r.result.createObjectStore('state'); r.onsuccess = () => res(AS.db = r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
 function idbPut(k, v) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); })); }
 function idbGet(k) { return idb().then(db => new Promise((res, rej) => { const q = db.transaction('state').objectStore('state').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })); }
-function scheduleSave() { if (!AS.ready) return; clearTimeout(AS.t); AS.t = setTimeout(saveNow, 1200); $('st-r').textContent = '저장 대기…'; }
+function scheduleSave() { if (!AS.ready) return; clearTimeout(AS.t); AS.t = setTimeout(saveNow, 600); $('st-r').textContent = '저장 대기…'; }
 async function saveNow() { AS.t = 0; if (!AS.ready) return; try { await idbPut('autosave', projectSnapshot()); $('st-r').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch (e) { $('st-r').textContent = '자동 저장 실패'; } }
 window.addEventListener('pagehide', () => { if (AS.t) saveNow(); });
 
 /* =========================================================
+   PRO FEATURES (KeyShot parity): labels, light manager, image styles, render passes, turntable/XR,
+   move tool, studios & variations, render queue, guides, material copy/paste, highlight placement
+   ========================================================= */
+
+/* ---------- labels (projected decals, follow their part) ---------- */
+ST.labels = []; ST.nextLabel = 1;
+const _labelTex = new Map();
+function labelTexture(url) {
+  if (_labelTex.has(url)) return _labelTex.get(url);
+  const t = new THREE.Texture(); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
+  imageFromURL(url).then(im => { t.image = im; t.needsUpdate = true; markMats(); markScene(); }).catch(() => { });
+  _labelTex.set(url, t); return t;
+}
+function removeLabelMeshes() { for (const p of ST.parts) for (const c of [...p.mesh.children]) if (c.userData.label) { p.mesh.remove(c); c.geometry.dispose(); c.material.dispose(); } }
+function buildLabels() {
+  removeLabelMeshes();
+  for (const L of ST.labels) {
+    const part = ST.parts.find(p => p.id === L.partId); if (!part) continue;
+    try {
+      part.mesh.updateMatrixWorld(true);
+      const mw = part.mesh.matrixWorld, wp = new THREE.Vector3().fromArray(L.pos).applyMatrix4(mw), wn = new THREE.Vector3().fromArray(L.nrm).transformDirection(mw);
+      const o = new THREE.Object3D(); o.position.copy(wp); o.lookAt(wp.clone().add(wn)); o.rotateZ((L.rot || 0) * DEG);
+      const sc = new THREE.Vector3().setFromMatrixScale(mw).x || 1, w = L.size * sc, h = w / (L.aspect || 1);
+      const g = new DecalGeometry(part.mesh, wp, o.rotation, new THREE.Vector3(w, h, Math.max(w, h) * .6));
+      if (!g.attributes.position || g.attributes.position.count < 3) continue;
+      g.applyMatrix4(mw.clone().invert());
+      const pos = g.attributes.position.array, nrm = g.attributes.normal.array, eps = Math.max(L.size * .0015, .01);
+      for (let i = 0; i < pos.length; i++) pos[i] += nrm[i] * eps;
+      g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(pos, nrm, g.attributes.uv.array), 4));
+      const m = new THREE.MeshPhysicalMaterial({ map: labelTexture(L.url), transparent: true, opacity: L.opacity ?? 1, roughness: L.rough ?? .4, metalness: L.metal ? 1 : 0, clearcoat: L.clearcoat ?? 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, side: THREE.FrontSide });
+      const mesh = new THREE.Mesh(g, m); mesh.userData.label = L; mesh.renderOrder = 2; part.mesh.add(mesh);
+    } catch (e) { console.warn('label', e); }
+  }
+  markScene();
+}
+function addLabelAt(part, hit, url, aspect, name) {
+  pushUndo();
+  const inv = part.mesh.matrixWorld.clone().invert(), lp = hit.point.clone().applyMatrix4(inv), ln = hit.normal.clone().transformDirection(inv);
+  const R = modelSphere().radius / (modelRoot.scale.x || 1);
+  const L = { id: ST.nextLabel++, partId: part.id, name: name || `라벨 ${ST.nextLabel - 1}`, url, aspect: aspect || 1, pos: lp.toArray(), nrm: ln.toArray(), size: Math.round(R * .5), rot: 0, opacity: 1, rough: .35, metal: false, clearcoat: 0 };
+  ST.labels.push(L); ST.curLabel = L.id; buildLabels(); select(part.id); ST.ptab = 'mat'; showProj(true); renderProj(); scheduleSave(); toast(`라벨을 붙였습니다: ${part.name}`);
+}
+let _pendingLabel = null;
+async function readImageFile(f, max = 2048) {
+  const url = URL.createObjectURL(f), im = await imageFromURL(url), s = Math.min(1, max / Math.max(im.width, im.height)), cv = document.createElement('canvas');
+  cv.width = Math.max(1, im.width * s | 0); cv.height = Math.max(1, im.height * s | 0); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+  return { url: cv.toDataURL(f.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', .92), aspect: cv.width / cv.height, name: f.name.replace(/\.[^.]+$/, '') };
+}
+function startLabelPlacement(img) { _pendingLabel = img; setTool('label'); }
+function relocateLabel(L) { _pendingLabel = { relocate: L }; setTool('label'); }
+
+/* ---------- light manager (area / spot / point; placed around the model) ---------- */
+ST.lights = []; ST.nextLight = 1;
+const LTYPE = { area: '사각 (에어리어)', spot: '스팟', point: '포인트' };
+function newLight(type, over = {}) { return { id: ST.nextLight++, type, name: `${LTYPE[type].split(' ')[0]} 조명 ${ST.nextLight - 1}`, on: true, az: -45, el: 35, dist: 2.4, size: 1.2, angle: 30, int: type === 'area' ? 8 : type === 'spot' ? 4 : 2, color: '#ffffff', ...over }; }
+function placeLight(l, L, s) {
+  l.position.set(s.center.x + Math.sin(L.az * DEG) * Math.cos(L.el * DEG) * s.radius * L.dist, s.center.y + Math.sin(L.el * DEG) * s.radius * L.dist, s.center.z + Math.cos(L.az * DEG) * Math.cos(L.el * DEG) * s.radius * L.dist);
+  if (L.type === 'area') { l.width = l.height = s.radius * L.size; l.lookAt(s.center); }
+  if (L.type === 'spot') { l.angle = L.angle * DEG; if ('radius' in l) l.radius = s.radius * .05 * L.size; l.target.position.copy(s.center); l.target.updateMatrixWorld(); }
+  l.intensity = L.int; l.color.set(L.color); l.visible = !!L.on; l.updateMatrixWorld(true);
+}
+function buildLights() {
+  for (const c of [...auxG.children]) { auxG.remove(c); c.dispose?.(); }
+  const s = modelSphere();
+  for (const L of ST.lights) {
+    let l;
+    if (L.type === 'area') l = new THREE.RectAreaLight(L.color, L.int, 1, 1);
+    else if (L.type === 'spot') { l = PT ? new PT.PhysicalSpotLight(L.color, L.int, 0, L.angle * DEG, .35, 0) : new THREE.SpotLight(L.color, L.int, 0, L.angle * DEG, .35, 0); auxG.add(l.target); }
+    else l = new THREE.PointLight(L.color, L.int, 0, 0);
+    l.userData.lid = L.id; auxG.add(l); placeLight(l, L, s);
+  }
+  markScene(); lightHelpers();
+}
+function placeAux() { buildLights(); }
+function updateLight(L) { const l = auxG.children.find(c => c.userData.lid === L.id); if (!l) return buildLights(); placeLight(l, L, modelSphere()); markLights(); lightHelpers(); }
+const helperG = new THREE.Group(); overlay.add(helperG);
+function lightHelpers() {
+  helperG.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); helperG.clear();
+  if (ST.ptab !== 'light') return;
+  for (const l of auxG.children) { if (!l.isLight || !l.visible) continue; let h;
+    if (l.isRectAreaLight) { h = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(l.width, l.height)), new THREE.LineBasicMaterial({ color: 0xffd27a })); h.position.copy(l.position); h.quaternion.copy(l.quaternion); }
+    else { h = new THREE.Mesh(new THREE.SphereGeometry(modelSphere().radius * .04, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffd27a, wireframe: true })); h.position.copy(l.position); }
+    helperG.add(h); }
+}
+function threePointLights() { const R = (type, az, el, dist, int, color) => newLight(type, { az, el, dist, int, color, size: 1.3 }); ST.lights.push(Object.assign(R('area', -45, 38, 2.4, 9, '#ffffff'), { name: '키 라이트' }), Object.assign(R('area', 65, 12, 3, 3, '#dfe8ff'), { name: '필 라이트' }), Object.assign(R('area', 165, 42, 2.4, 11, '#ffffff'), { name: '림 라이트' })); buildLights(); }
+
+/* ---------- image styles (KeyShot "Image" post effects) ---------- */
+ST.post = { on: true, contrast: 1, saturation: 1, brightness: 1, temp: 0, tint: 0, vignette: 0, bloom: 0, bloomRadius: .4 };
+const POST_ID = (() => { const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.style.position = 'absolute'; svg.innerHTML = '<defs></defs>'; document.body.append(svg); return svg; })();
+function postIsIdentity(P = ST.post) { return !P.on || (P.contrast === 1 && P.saturation === 1 && P.brightness === 1 && !P.temp && !P.tint && !P.bloom); }
+function postFilterXML(id, P, blurPx) {
+  const c = P.contrast, br = P.brightness, sl = c * br, ic = (.5 - .5 * c) * br, rg = 1 + .14 * P.temp, bg = 1 - .14 * P.temp, gg = 1 - .1 * P.tint, thr = .72, k = 1 / (1 - thr);
+  const bloom = P.bloom > 0 ? `<feComponentTransfer in="SourceGraphic" result="hi"><feFuncR type="linear" slope="${k}" intercept="${-thr * k}"/><feFuncG type="linear" slope="${k}" intercept="${-thr * k}"/><feFuncB type="linear" slope="${k}" intercept="${-thr * k}"/><feFuncA type="identity"/></feComponentTransfer><feGaussianBlur in="hi" stdDeviation="${blurPx.toFixed(2)}" result="bl"/><feComposite in="SourceGraphic" in2="bl" operator="arithmetic" k1="0" k2="1" k3="${(P.bloom * 1.5).toFixed(3)}" k4="0" result="b1"/><feComposite in="b1" in2="SourceAlpha" operator="in" result="b2"/>` : '';
+  const src = P.bloom > 0 ? 'b2' : 'SourceGraphic';
+  return `<filter id="${id}" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">${bloom}<feColorMatrix in="${src}" type="matrix" values="${rg} 0 0 0 0  0 ${gg} 0 0 0  0 0 ${bg} 0 0  0 0 0 1 0" result="wb"/><feColorMatrix in="wb" type="saturate" values="${P.saturation}" result="sat"/><feComponentTransfer in="sat"><feFuncR type="linear" slope="${sl}" intercept="${ic}"/><feFuncG type="linear" slope="${sl}" intercept="${ic}"/><feFuncB type="linear" slope="${sl}" intercept="${ic}"/></feComponentTransfer></filter>`;
+}
+function updatePostFX() {
+  const P = ST.post, cw = canvas.clientWidth || 800, defs = POST_ID.querySelector('defs');
+  defs.querySelector('#kpost')?.remove();
+  if (!postIsIdentity()) { defs.insertAdjacentHTML('beforeend', postFilterXML('kpost', P, P.bloomRadius * cw * .025)); canvas.style.filter = 'url(#kpost)'; } else canvas.style.filter = '';
+  const v = $('vig'); if (v) v.style.background = P.on && P.vignette > 0 ? `radial-gradient(ellipse at center, transparent ${Math.round(62 - P.vignette * 30)}%, rgba(0,0,0,${(P.vignette * .85).toFixed(3)}) 100%)` : 'none';
+}
+/* apply the same image style to an output canvas (final render, screenshot, animation frames) */
+function postProcess(src, viewW) {
+  const P = ST.post, W = src.width, H = src.height, out = document.createElement('canvas'); out.width = W; out.height = H; const g = out.getContext('2d');
+  if (!postIsIdentity()) { const defs = POST_ID.querySelector('defs'); defs.querySelector('#kpostx')?.remove(); defs.insertAdjacentHTML('beforeend', postFilterXML('kpostx', P, P.bloomRadius * W * .025)); g.filter = 'url(#kpostx)'; }
+  g.drawImage(src, 0, 0); g.filter = 'none';
+  if (P.on && P.vignette > 0) { const r = Math.hypot(W, H) / 2, gr = g.createRadialGradient(W / 2, H / 2, r * (.62 - P.vignette * .3) * 1.0, W / 2, H / 2, r); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, `rgba(0,0,0,${P.vignette * .85})`); g.globalCompositeOperation = 'source-atop'; g.fillStyle = gr; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over'; }
+  return out;
+}
+
+/* ---------- zip (store) ---------- */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC_T[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+async function zipBlob(files) {   // files: [{ name, blob }]
+  const enc = new TextEncoder(), parts = [], cent = []; let off = 0;
+  for (const f of files) {
+    const data = new Uint8Array(await f.blob.arrayBuffer()), nm = enc.encode(f.name), crc = crc32(data), h = new DataView(new ArrayBuffer(30));
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true);
+    parts.push(h.buffer, nm, data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    cent.push(c.buffer, nm); off += 30 + nm.length + data.length;
+  }
+  const cs = cent.reduce((a, b) => a + (b.byteLength ?? b.length), 0), e = new DataView(new ArrayBuffer(22));
+  e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cent, e.buffer], { type: 'application/zip' });
+}
+const canvasBlob = (cv, type = 'image/png', q = .95) => new Promise(res => cv.toBlob(res, type, q));
+
+/* ---------- render passes (clown, material ID, mask, depth, normal) ---------- */
+const PASSES = { mask: '알파 마스크', clown: '클라운 (부품 ID)', matid: '소재 ID', depth: '깊이', normal: '노멀' };
+function idColor(i) { const h = (i * 0.61803398875) % 1; return new THREE.Color().setHSL(h, .75, .55); }
+async function renderPasses(W, H, cam, list, baseName) {
+  const r = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.setPixelRatio(1); r.setSize(W, H, false); r.toneMapping = THREE.NoToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+  const out = [], save = ST.parts.map(p => p.mesh.material), vis = { g: groundG.visible, a: auxG.visible }, bg = scene.background, env = scene.environment;
+  const labels = []; ST.parts.forEach(p => p.mesh.children.forEach(c => { if (c.userData.label) { labels.push([c, c.visible]); c.visible = false; } }));
+  groundG.visible = false; scene.background = null; scene.environment = null;
+  const s = modelSphere(), dc = cam.position.distanceTo(s.center), near = Math.max(.01, dc - s.radius), far = dc + s.radius;
+  const keys = Object.keys(ST.mats);
+  try {
+    for (const k of list) {
+      const mats = [];
+      ST.parts.forEach((p, i) => { let m;
+        if (k === 'mask') m = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+        else if (k === 'clown') m = new THREE.MeshBasicMaterial({ color: idColor(i + 1), side: THREE.DoubleSide });
+        else if (k === 'matid') m = new THREE.MeshBasicMaterial({ color: idColor(keys.indexOf(p.matKey) + 7), side: THREE.DoubleSide });
+        else if (k === 'normal') m = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide });
+        else m = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { n: { value: near }, f: { value: far } }, vertexShader: 'varying float vz; void main(){ vec4 mv = modelViewMatrix * vec4(position,1.); vz = -mv.z; gl_Position = projectionMatrix * mv; }', fragmentShader: 'uniform float n, f; varying float vz; void main(){ float d = 1. - clamp((vz - n) / (f - n), 0., 1.); gl_FragColor = vec4(vec3(d), 1.); }' });
+        p.mesh.material = m; mats.push(m); });
+      r.setClearColor(0x000000, k === 'mask' || k === 'depth' ? 1 : 0); r.clear(); r.render(scene, cam);
+      out.push({ name: `${baseName}_${k}.png`, blob: await canvasBlob(r.domElement) }); mats.forEach(m => m.dispose());
+    }
+  } finally {
+    ST.parts.forEach((p, i) => p.mesh.material = save[i]); labels.forEach(([c, v]) => c.visible = v); groundG.visible = vis.g; scene.background = bg; scene.environment = env;
+    r.dispose(); r.forceContextLoss();
+  }
+  return out;
+}
+
+/* ---------- offscreen path tracer shared by final render, queue and animation ---------- */
+function makeOffscreen(W, H, o) {
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const r2 = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: true, preserveDrawingBuffer: true });
+  r2.setPixelRatio(1); r2.setSize(W, H, false); r2.outputColorSpace = THREE.SRGBColorSpace; r2.toneMapping = renderer.toneMapping; r2.toneMappingExposure = renderer.toneMappingExposure; r2.setClearColor(0, 0);
+  const cam2 = camera.clone(); cam2.aspect = W / H; cam2.setFocalLength(ST.cam.focal); cam2.updateProjectionMatrix();
+  const p2 = new PT.WebGLPathTracer(r2);
+  p2.bounces = ST.light.bounces; p2.transmissiveBounces = ST.light.transBounces; p2.filterGlossyFactor = ST.light.filterGlossy;
+  p2.minSamples = 1; p2.renderDelay = 0; p2.fadeDuration = 0; p2.dynamicLowRes = false; p2.rasterizeScene = false; p2.textureSize.set(2048, 2048);
+  const tiles = Math.max(1, Math.ceil(Math.sqrt(W * H / (1280 * 720)))); p2.tiles.set(tiles, tiles);
+  const st = { final: false, dn: null };
+  if (o.denoise) { st.dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: true }); st.dn.sigma = 4; st.dn.kSigma = 1; st.dn.threshold = .02; }
+  const prevCb = p2.renderToCanvasCallback;
+  p2.renderToCanvasCallback = (target, r, quad) => { if (st.dn && st.final) { st.dn.map = target.texture; const m = quad.material; quad.material = st.dn; quad.render(r); quad.material = m; } else prevCb(target, r, quad); };
+  const finalize = () => { st.final = true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
+  const dispose = () => { try { st.dn && st.dn.dispose(); } catch (e) { } try { p2.dispose(); } catch (e) { } try { r2.dispose(); r2.forceContextLoss(); } catch (e) { } };
+  return { cv, r2, p2, cam2, finalize, dispose };
+}
+
+/* ---------- turntable animation → interactive 360° viewer (KeyShotXR style), WebM video, or frames ---------- */
+const AO = { frames: 72, fps: 30, degrees: 360, spf: 24, scale: .5, dir: 1, format: 'xr', denoise: true };
+async function runAnimation(o) {
+  if (!PT) return toast('패스 트레이서가 없어 애니메이션을 렌더할 수 없습니다.');
+  if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  const W = Math.max(16, Math.round(ST.img.w * o.scale / 2) * 2), H = Math.max(16, Math.round(ST.img.h * o.scale / 2) * 2);
+  RENDERING = true; RJ.cancel = false; const t0 = performance.now(); let os = null, enc = null, muxer = null, target = null; const frames = [], files = [];
+  const prevBg = scene.background; if (ST.env.bg === 'transparent' && o.format !== 'webm') scene.background = null;
+  renderModal({ w: W, h: H }, null, `턴테이블 렌더 — ${o.frames}프레임`);
+  try {
+    os = makeOffscreen(W, H, o); const wrap = document.querySelector('#mbody .rprev'); os.cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.innerHTML = ''; wrap.append(os.cv);
+    if (o.format === 'webm') {
+      if (!('VideoEncoder' in window)) throw new Error('이 브라우저는 영상 인코딩(WebCodecs)을 지원하지 않습니다. 360° 뷰어나 프레임 형식을 선택하세요.');
+      const WM = await import('https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs');
+      target = new WM.ArrayBufferTarget(); muxer = new WM.Muxer({ target, video: { codec: 'V_VP9', width: W, height: H, frameRate: o.fps }, firstTimestampBehavior: 'offset' });
+      enc = new VideoEncoder({ output: (c, m) => muxer.addVideoChunk(c, m), error: e => { console.error(e); } });
+      enc.configure({ codec: 'vp09.00.10.08', width: W, height: H, bitrate: Math.round(W * H * o.fps * .25), framerate: o.fps });
+    }
+    $('rj-st').textContent = '장면 준비 중…'; await raf();
+    os.p2.setScene(scene, os.cam2);
+    const tgt = controls.target.clone(), off0 = camera.position.clone().sub(tgt);
+    for (let i = 0; i < o.frames && !RJ.cancel; i++) {
+      const a = o.dir * (o.degrees * DEG) * i / (o.degrees >= 360 ? o.frames : Math.max(1, o.frames - 1));
+      os.cam2.position.copy(tgt).add(off0.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), a)); os.cam2.lookAt(tgt); os.cam2.updateMatrixWorld(); os.p2.updateCamera();
+      let last = 0;
+      while (os.p2.samples < o.spf && !RJ.cancel) { os.p2.renderSample(); const now = performance.now(); if (now - last > 200) { last = now; const done = i + os.p2.samples / o.spf, el = (now - t0) / 1000; $('rj-bar').style.width = (done / o.frames * 100).toFixed(1) + '%'; $('rj-st').textContent = `프레임 ${i + 1} / ${o.frames} · ${el.toFixed(0)}초 경과 · 약 ${Math.ceil(el / Math.max(done, .01) * (o.frames - done))}초 남음`; await raf(); } }
+      if (RJ.cancel) break;
+      os.finalize(); const fc = postProcess(os.cv);
+      if (o.format === 'xr') frames.push(scene.background ? fc.toDataURL('image/jpeg', .88) : fc.toDataURL('image/webp', .9));
+      else if (o.format === 'frames') files.push({ name: `frame_${String(i).padStart(4, '0')}.png`, blob: await canvasBlob(fc) });
+      else { const vf = new VideoFrame(fc, { timestamp: Math.round(i * 1e6 / o.fps), duration: Math.round(1e6 / o.fps) }); enc.encode(vf, { keyFrame: i % (o.fps * 2) === 0 }); vf.close(); while (enc.encodeQueueSize > 4) await raf(); }
+      await raf();
+    }
+    const n = RJ.cancel ? (o.format === 'xr' ? frames.length : o.format === 'frames' ? files.length : 0) : o.frames;
+    if (RJ.cancel && !n) throw new Error('취소됨');
+    const base = (ST.model?.name || 'turntable').replace(/[^\w가-힣 .-]/g, '_') + ' 턴테이블';
+    let blob, name;
+    if (o.format === 'xr') { blob = new Blob([xrHTML(frames, ST.model?.name || '360°', W, H)], { type: 'text/html' }); name = base + ' 360.html'; }
+    else if (o.format === 'frames') { blob = await zipBlob(files); name = base + ' 프레임.zip'; }
+    else { await enc.flush(); muxer.finalize(); blob = new Blob([target.buffer], { type: 'video/webm' }); name = base + '.webm'; }
+    const url = URL.createObjectURL(blob); download(url, name);
+    $('rj-bar').style.width = '100%'; $('rj-st').textContent = `완료 — ${name} · ${((performance.now() - t0) / 1000).toFixed(0)}초`;
+    $('mtitle').textContent = '턴테이블 렌더 완료'; const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex'; f.append(el('span', { class: 'l' }, name), el('button', { class: 'btn', onclick: closeModal }, '닫기'), el('button', { class: 'btn pri', onclick: () => download(url, name) }, '다시 저장'));
+    toast(`저장했습니다: ${name}`);
+  } catch (e) { console.error(e); $('rj-st').textContent = '애니메이션 실패: ' + (e.message || e); const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex'; f.append(el('button', { class: 'btn', onclick: closeModal }, '닫기')); }
+  finally { try { enc && enc.state !== 'closed' && enc.close(); } catch (e) { } os && os.dispose(); scene.background = prevBg; RENDERING = false; markScene(); }
+}
+function xrHTML(frames, title, W, H) {
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} · 360°</title>
+<style>html,body{margin:0;height:100%;background:#1d1d1f;color:#ddd;font:13px system-ui,"Malgun Gothic",sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;user-select:none}
+#v{max-width:96vw;max-height:86vh;cursor:grab;touch-action:none}#v:active{cursor:grabbing}.b{margin-top:10px;display:flex;gap:10px;align-items:center}button{background:#333;border:1px solid #555;color:#eee;border-radius:6px;padding:5px 12px;cursor:pointer}</style></head>
+<body><img id="v" width="${W}" height="${H}" alt="${esc(title)}" draggable="false"><div class="b"><button id="p">▶ 자동 회전</button><span>드래그해서 돌려 보세요 · ${frames.length}프레임</span></div>
+<script>const F=${JSON.stringify(frames)};const v=document.getElementById('v');F.forEach(s=>{const i=new Image();i.src=s;});let i=0,auto=false,x0=null,i0=0;const show=()=>v.src=F[((i%F.length)+F.length)%F.length];show();
+v.addEventListener('pointerdown',e=>{x0=e.clientX;i0=i;v.setPointerCapture(e.pointerId);auto=false;p.textContent='▶ 자동 회전';});v.addEventListener('pointermove',e=>{if(x0===null)return;i=i0+Math.round((e.clientX-x0)/(v.clientWidth/F.length)*.7);show();});v.addEventListener('pointerup',()=>x0=null);
+const p=document.getElementById('p');p.onclick=()=>{auto=!auto;p.textContent=auto?'❚❚ 정지':'▶ 자동 회전';};setInterval(()=>{if(auto){i++;show();}},1000/24);</`+`script></body></html>`;
+}
+
+/* ---------- move tool (KeyShot "Move Part") ---------- */
+const tc = new TransformControls(camera, canvas); tc.size = .85; overlay.add(tc.getHelper()); tc.enabled = false; tc.getHelper().visible = false;
+ST.moveTool = false; ST.dragging = false;
+tc.addEventListener('dragging-changed', e => {
+  controls.enabled = !e.value && !ST.cam.locked; ST.dragging = e.value;
+  if (e.value) pushUndo(); else { markScene(); groundSoon(); scheduleSave(); if (ST.ptab === 'scene') renderProj(); }
+});
+tc.addEventListener('objectChange', () => { resetTimer(); });
+function syncMoveTool() {
+  const p = ST.parts.find(x => x.id === ST.sel), on = ST.moveTool && p && p.visible;
+  if (on) { tc.attach(p.mesh); tc.enabled = true; tc.getHelper().visible = true; } else { tc.detach(); tc.enabled = false; tc.getHelper().visible = false; }
+  $('tb-move').classList.toggle('on', ST.moveTool);
+}
+function setMoveTool(v, mode) { ST.moveTool = v; if (mode) tc.setMode(mode); syncMoveTool(); if (v && !ST.sel) toast('이동할 부품을 클릭해 선택하세요. W 이동 · E 회전 · R 크기'); }
+function resetTransform(parts) { pushUndo(); for (const p of parts) { p.mesh.position.fromArray(p.c || [0, 0, 0]); p.mesh.quaternion.identity(); p.mesh.scale.set(1, 1, 1); } markScene(); groundSoon(); scheduleSave(); toast('위치를 원래대로 되돌렸습니다.'); }
+let _gT = 0; function groundSoon() { clearTimeout(_gT); _gT = setTimeout(() => { if (ST.env.ground === 'contact') rebuildGround(); }, 250); }
+
+/* ---------- studios & material variations (KeyShot Studios) + render queue ---------- */
+ST.studios = []; ST.nextStudio = 1; ST.curStudio = null;
+function captureStudio(name, flags) {
+  return { id: ST.nextStudio++, name, flags: { ...flags }, queue: true, cam: camSnapshot(), env: JSON.parse(JSON.stringify(ST.env)), lights: JSON.parse(JSON.stringify(ST.lights)), img: { ...ST.img }, post: { ...ST.post }, state: snapState() };
+}
+async function applyStudio(s, silent) {
+  pushUndo();
+  if (s.flags.mat) restoreState({ ...s.state, nextMat: Math.max(ST.nextMat, s.state.nextMat) }, true);
+  if (s.flags.env) { Object.assign(ST.env, JSON.parse(JSON.stringify(s.env))); ST.lights = JSON.parse(JSON.stringify(s.lights || [])); ST.nextLight = Math.max(ST.nextLight, ...ST.lights.map(l => l.id + 1), 1); buildLights(); await applyEnv(); rebuildGround(); }
+  if (s.flags.cam) camRestore(s.cam);
+  if (s.flags.img) { Object.assign(ST.img, s.img); Object.assign(ST.post, s.post); applyImage(); updatePostFX(); }
+  ST.curStudio = s.id; renderProj(); scheduleSave(); if (!silent) toast(`스튜디오: ${s.name}`);
+}
+async function runQueue(list, o) {
+  const recs = []; RJ.queueCancel = false;
+  for (let i = 0; i < list.length && !RJ.queueCancel; i++) {
+    await applyStudio(list[i], true); await raf(); await raf();
+    const rec = await runRender({ ...o, name: `${String(i + 1).padStart(2, '0')}_${list[i].name}`.replace(/[^\w가-힣 .-]/g, '_'), w: Math.round(ST.img.w * o.scale), h: Math.round(ST.img.h * o.scale), queue: { i, n: list.length } });
+    if (rec) recs.push(rec); if (RJ.cancel) RJ.queueCancel = true;
+  }
+  if (recs.length) {
+    const files = []; for (const r of recs) { files.push({ name: r.name, blob: r.blob }); for (const p of r.passes || []) files.push(p); }
+    const zb = await zipBlob(files), name = `${(ST.model?.name || 'render').replace(/[^\w가-힣 .-]/g, '_')} 렌더 큐 ${recs.length}장.zip`, url = URL.createObjectURL(zb);
+    download(url, name); $('mtitle').textContent = `렌더 큐 완료 — ${recs.length}장`; $('rj-st').textContent = `${recs.length}개 스튜디오를 렌더해 ${name}로 저장했습니다.`;
+    const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex'; f.append(el('button', { class: 'btn', onclick: () => { closeModal(); showGallery(); } }, '렌더 결과 보기'), el('button', { class: 'btn', onclick: closeModal }, '닫기'), el('button', { class: 'btn pri', onclick: () => download(url, name) }, '다시 저장'));
+  }
+}
+
+/* ---------- composition guides ---------- */
+ST.guide = 'none'; ST.safe = false;
+function drawGuides() {
+  const g = $('guides'); if (!g) return; const L = [];
+  const ln = (x1, y1, x2, y2) => L.push(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`);
+  if (ST.guide === 'thirds') { ln(33.333, 0, 33.333, 100); ln(66.667, 0, 66.667, 100); ln(0, 33.333, 100, 33.333); ln(0, 66.667, 100, 66.667); }
+  if (ST.guide === 'golden') { const a = 38.197, b = 61.803; ln(a, 0, a, 100); ln(b, 0, b, 100); ln(0, a, 100, a); ln(0, b, 100, b); }
+  if (ST.guide === 'center') { ln(50, 0, 50, 100); ln(0, 50, 100, 50); }
+  if (ST.guide === 'diag') { ln(0, 0, 100, 100); ln(100, 0, 0, 100); }
+  if (ST.safe) L.push('<rect x="5" y="5" width="90" height="90" fill="none" stroke-dasharray="1.5 1"/>');
+  g.innerHTML = `<g stroke="rgba(255,255,255,.55)" stroke-width="1" vector-effect="non-scaling-stroke" fill="none" style="vector-effect:non-scaling-stroke">${L.join('').replace(/<(line|rect)/g, '<$1 vector-effect="non-scaling-stroke"')}</g>`;
+}
+
+/* ---------- material copy / paste (Shift+click / Shift+right-click, like KeyShot) ---------- */
+ST.clip = null;
+function copyMaterial(p) { ST.clip = { key: p.matKey, def: JSON.parse(JSON.stringify(ST.mats[p.matKey])) }; toast(`소재 복사: ${ST.clip.def.name} — Shift+오른쪽 클릭으로 붙여넣기`); }
+function pasteMaterial(p, asCopy) {
+  if (!ST.clip) return toast('복사한 소재가 없습니다. Shift+클릭으로 부품의 소재를 복사하세요.');
+  pushUndo(); const old = p.matKey;
+  if (!asCopy && ST.mats[ST.clip.key]) p.matKey = ST.clip.key; else p.matKey = addMat({ ...ST.clip.def, name: ST.clip.def.name + (asCopy ? ' 사본' : '') });
+  p.mesh.material = matFor(p.matKey); refreshMat(p.matKey); if (ST.mats[old]) refreshMat(old); gcMats(); markScene(); ST.curMat = p.matKey; renderProj(); scheduleSave();
+  toast(`${asCopy ? '소재 사본' : '연결된 소재'} 붙여넣기 → ${p.name}`);
+}
+
+/* ---------- set highlight: click a point, the light moves so its reflection lands there ---------- */
+let _hdrPeak = new WeakMap();
+function brightestDir(tex) {
+  if (_hdrPeak.has(tex)) return _hdrPeak.get(tex);
+  const img = tex.image, W = img.width, H = img.height, d = img.data, ch = d.length / (W * H), half = d instanceof Uint16Array; let best = -1, bi = 0;
+  for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) { const i = (y * W + x) * ch, v = half ? THREE.DataUtils.fromHalfFloat(d[i]) + THREE.DataUtils.fromHalfFloat(d[i + 1]) + THREE.DataUtils.fromHalfFloat(d[i + 2]) : d[i] + d[i + 1] + d[i + 2]; if (v > best) { best = v; bi = y * W + x; } }
+  const x = bi % W, y = (bi / W) | 0, vv = tex.flipY ? 1 - (y + .5) / H : (y + .5) / H, a = ((x + .5) / W - .5) * 2 * Math.PI, e = (vv - .5) * Math.PI;
+  const r = new THREE.Vector3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e)); _hdrPeak.set(tex, r); return r;
+}
+function setHighlightAt(h) {
+  const v = h.point.clone().sub(camera.position).normalize(), n = h.normal.clone(); if (n.dot(v) > 0) n.negate();
+  const R = v.clone().sub(n.clone().multiplyScalar(2 * v.dot(n))).normalize();
+  const E = ST.env, rot = E.rotation * DEG, local = R.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -rot);
+  pushUndo();
+  if (E.kind === 'studio' || E.kind === 'custom') {
+    if (E.kind === 'studio') toCustomEnv();
+    const L = E.custom.lights; let pin = L.find(l => l.id === ST.curPin) || [...L].sort((a, b) => b.I * b.w * b.h - a.I * a.w * a.h)[0];
+    if (!pin) { pin = { id: newPinId(), az: 0, el: 30, w: 20, h: 20, I: 8 }; L.push(pin); }
+    pin.az = Math.round(Math.atan2(local.x, local.z) / DEG); pin.el = Math.round(Math.asin(clamp(local.y, -1, 1)) / DEG); ST.curPin = pin.id;
+    applyEnv(); toast(`하이라이트를 옮겼습니다 (방위 ${pin.az}°, 고도 ${pin.el}°)`);
+  } else {
+    const pk = brightestDir(ENV.tex), azR = Math.atan2(R.x, R.z), azP = Math.atan2(pk.x, pk.z);   // HDRI: rotate so its brightest spot lines up
+    E.rotation = Math.round((((azR - azP) / DEG + 540) % 360) - 180); updateEnvProps(); toast(`환경을 ${E.rotation}° 회전해 가장 밝은 광원을 맞췄습니다 (HDRI는 높이를 바꿀 수 없음).`);
+  }
+  renderProj();
+}
+let _pinId = 1000; function newPinId() { return _pinId++; }
+function toCustomEnv() {
+  const E = ST.env, base = E.kind === 'custom' && E.custom ? E.custom : JSON.parse(JSON.stringify(studioById(E.id)));
+  base.lights = (base.lights || []).map(l => ({ id: l.id || newPinId(), ...l })); base.id = 'custom'; base.name = (E.name || base.name || '스튜디오').replace(/ \(편집\)$/, '') + ' (편집)';
+  E.custom = base; E.kind = 'custom'; E.id = 'custom'; E.name = base.name;
+}
+
+/* =========================================================
    SMALL DOM HELPERS
    ========================================================= */
+/* Element.append would print "null"/"false" for optional controls: skip them everywhere in this app */
+{ const _ap = Element.prototype.append; Element.prototype.append = function (...k) { return _ap.apply(this, k.flat().filter(x => x != null && x !== false)); }; }
 function el(tag, attrs = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) { if (v == null || v === false) continue; if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'style') e.style.cssText = v; else e.setAttribute(k, v === true ? '' : v); }
@@ -1499,11 +1902,11 @@ $('hdrIn').addEventListener('change', async e => {
    PROJECT PANEL
    ========================================================= */
 ST.ptab = 'scene';
-$('ptabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ST.ptab = b.dataset.t; renderProj(); });
+$('ptabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ST.ptab = b.dataset.t; renderProj(); lightHelpers(); });
 function renderProj() {
   document.querySelectorAll('#ptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === ST.ptab));
   const body = $('pbody'), st = body.scrollTop; body.innerHTML = '';
-  const f = { scene: tabScene, mat: tabMat, env: tabEnv, light: tabLight, cam: tabCam, img: tabImg }[ST.ptab]; if (f) f(body);
+  const f = { scene: tabScene, mat: tabMat, env: tabEnv, light: tabLight, cam: tabCam, img: tabImg, studio: tabStudio }[ST.ptab]; if (f) f(body);
   body.scrollTop = st;
 }
 /* ---------- 장면 ---------- */
@@ -1525,7 +1928,7 @@ function tabScene(b) {
       const d = ST.mats[p.matKey];
       const n = el('div', { class: 'tn' + (ST.sel === p.id ? ' on' : '') + (p.visible ? '' : ' hid'), title: `${p.name}\n소재: ${d?.name}` },
         el('button', { class: 'eye' + (p.visible ? '' : ' off'), title: '보이기/숨기기', onclick: e => { e.stopPropagation(); setVisible([p], !p.visible); } }, eyeIcon(p.visible)),
-        el('span', { class: 'nm' }, p.name), el('span', { class: 'sw', style: `--c:${d?.color}` }));
+        el('span', { class: 'nm', ondblclick: e => { e.stopPropagation(); const v = prompt('부품 이름', p.name); if (v && v.trim()) { p.name = v.trim(); renderProj(); scheduleSave(); } } }, p.name), el('span', { class: 'sw', style: `--c:${d?.color}` }));
       n.addEventListener('click', () => select(p.id)); n.addEventListener('dblclick', () => select(p.id, true));
       n.addEventListener('contextmenu', e => { e.preventDefault(); select(p.id); showCtx(e.clientX, e.clientY, p); });
       tree.append(n);
@@ -1534,7 +1937,15 @@ function tabScene(b) {
   b.append(sec('부품', tree, el('div', { class: 'btns' },
     el('button', { class: 'btn sm', onclick: () => setVisible(ST.parts, true) }, '모두 보이기'),
     el('button', { class: 'btn sm', onclick: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); } }, '선택 숨기기 (H)'),
-    el('button', { class: 'btn sm', onclick: () => isolateSel() }, '선택만 보기')), note('부품을 더블클릭하면 소재 편집으로 바로 이동합니다.')));
+    el('button', { class: 'btn sm', onclick: () => isolateSel() }, '선택만 보기')), note('부품을 더블클릭하면 소재 편집, 이름을 더블클릭하면 이름 바꾸기가 됩니다.')));
+  const selP = ST.parts.find(x => x.id === ST.sel);
+  b.append(sec('이동 · 변형', el('div', { class: 'btns' },
+    el('button', { class: 'btn sm' + (ST.moveTool ? ' pri' : ''), onclick: () => { setMoveTool(!ST.moveTool); renderProj(); } }, ST.moveTool ? '이동 도구 끄기' : '이동 도구 (T)'),
+    el('button', { class: 'btn sm', disabled: !selP, onclick: () => selP && resetTransform([selP]) }, '선택 부품 위치 초기화'),
+    el('button', { class: 'btn sm', onclick: () => resetTransform(ST.parts) }, '모두 초기화'),
+    el('button', { class: 'btn sm', onclick: () => { applyOrientation(); toast('모델을 바닥 가운데에 다시 놓았습니다.'); } }, '바닥에 다시 놓기')),
+    ST.moveTool ? segRow('도구 모드', [['translate', '이동 (W)'], ['rotate', '회전 (E)'], ['scale', '크기 (R)']], () => tc.mode, v => tc.setMode(v)) : null,
+    note('부품을 옮기면 K·Shot 안에서만 배치가 바뀝니다 (K·Rhino 원본은 그대로). 분해도·연출 배치에 쓰세요.')));
 }
 function eyeIcon(on) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.style.width = s.style.height = '15px'; s.innerHTML = on ? '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>' : '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1"/>'; return s; }
 function isolateSel() { const p = ST.parts.find(x => x.id === ST.sel); if (!p) return toast('먼저 부품을 선택하세요.'); pushUndo(); for (const q of ST.parts) { q.visible = q === p; q.mesh.visible = q.visible; } selOverlay(); markScene(); renderProj(); scheduleSave(); }
@@ -1542,7 +1953,7 @@ function isolateSel() { const p = ST.parts.find(x => x.id === ST.sel); if (!p) r
 const FIELD = {
   metalness: ['금속성', 0, 1, .01], roughness: ['거칠기', 0, 1, .01], specular: ['반사 강도', 0, 1, .01], clearcoat: ['클리어코트', 0, 1, .01], clearcoatRoughness: ['클리어코트 거칠기', 0, 1, .01],
   transmission: ['투과', 0, 1, .01], ior: ['굴절률 (IOR)', 1, 2.5, .01], thickness: ['두께 (mm)', .1, 50, .1], sheen: ['쉰 (벨벳 광택)', 0, 1, .01], sheenRoughness: ['쉰 거칠기', 0, 1, .01],
-  iridescence: ['무지개 간섭', 0, 1, .01], anisotropy: ['이방성 (헤어라인)', 0, 1, .01], emissiveIntensity: ['발광 세기', 0, 50, .1], opacity: ['불투명도', 0, 1, .01],
+  iridescence: ['무지개 간섭', 0, 1, .01], iridescenceIOR: ['박막 굴절률', 1, 2.3, .01], anisotropy: ['이방성 (헤어라인)', 0, 1, .01], anisotropyRotation: ['이방성 방향 (°)', 0, 180, 1], emissiveIntensity: ['발광 세기', 0, 50, .1], opacity: ['불투명도', 0, 1, .01],
 };
 let _rmT = {};
 function refreshSoon(key) { clearTimeout(_rmT[key]); _rmT[key] = setTimeout(() => { refreshMat(key); scheduleSave(); }, 50); }
@@ -1588,9 +1999,30 @@ function tabMat(b) {
     else tex.append(slider('반복 횟수', () => d.uvRepeat || 1, v => edit(x => x.uvRepeat = v), { min: .1, max: 50, step: .1 }));
     tex.append(slider('회전 (°)', () => d.tex.rot || 0, v => edit(x => x.tex.rot = v), { min: 0, max: 360, step: 1 }));
   } else tex.append(el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => pickTexture(key) }, '이미지 불러오기…')), note('색상(디퓨즈) 맵으로 입혀집니다. 패턴의 색 맵보다 우선합니다.'));
-  const hasUV = users.some(p => p.mesh.geometry.userData.uvOrig);
-  tex.append(segRow('매핑', [['box', '박스 투영 (mm)'], ['uv', 'UV (모델 원본)']], () => d.mapping || 'box', v => { if (v === 'uv' && !hasUV) return toast('이 부품들에는 원본 UV가 없습니다 (K·Rhino·STEP·STL은 박스 투영만 가능).'); edit(x => x.mapping = v); users.forEach(p => setUVMode(p, v)); renderProj(); }));
   b.append(tex);
+  const hasUV = users.some(p => p.mesh.geometry.userData.uvOrig), mp = d.mapping || 'box';
+  b.append(sec('매핑 (패턴 · 텍스처 투영 방식)',
+    selectRow('매핑 유형', [['box', '박스 (6면 투영)'], ['planar', '평면'], ['cyl', '원통'], ['sph', '구'], ['uv', 'UV (모델 원본)']], () => mp, v => { if (v === 'uv' && !hasUV) { toast('이 부품들에는 원본 UV가 없습니다 (K·Rhino·STEP·STL은 투영 매핑만 가능).'); return renderProj(); } edit(x => x.mapping = v, true); }),
+    ['planar', 'cyl', 'sph'].includes(mp) ? segRow('축', [['x', 'X'], ['y', 'Y'], ['z', 'Z']], () => d.mapAxis || 'z', v => edit(x => x.mapAxis = v)) : null,
+    mp === 'uv' ? slider('반복 횟수', () => d.uvRepeat || 1, v => edit(x => x.uvRepeat = v), { min: .1, max: 50, step: .1 }) : null,
+    note('원통: 손잡이·노브의 널링·헤어라인처럼 둘레를 따라 감기는 패턴에 · 평면: 한 방향 그래픽에 · 박스: 일반 제품 표면에 씁니다. 축은 모델(라이노) 좌표 기준입니다.')));
+  if (selP) {
+    const ls = ST.labels.filter(L => L.partId === selP.id), lb = sec(`라벨 — ${selP.name} (${ls.length})`);
+    lb.append(el('div', { class: 'btns' }, el('button', { class: 'btn sm pri', onclick: () => pickLabelImage() }, '＋ 라벨 이미지 추가…')), note('로고·인쇄·스티커를 부품 표면에 투영합니다. PNG의 투명 영역은 비칩니다. 이미지 파일을 부품 위로 바로 끌어다 놓아도 됩니다.'));
+    for (const L of ls) {
+      const open = ST.curLabel === L.id, head = el('div', { class: 'row', style: 'cursor:pointer' }, el('img', { src: L.url, style: 'width:34px;height:34px;object-fit:contain;background:#202022;border-radius:4px;border:1px solid var(--bd2)' }), el('b', { class: 'grow' }, L.name), el('span', { style: 'color:var(--tx3)' }, open ? '▾' : '▸'));
+      head.addEventListener('click', () => { ST.curLabel = open ? null : L.id; renderProj(); }); lb.append(head);
+      if (open) { const le = fn => { pushUndo(true); fn(L); clearTimeout(L._t); L._t = setTimeout(() => { buildLabels(); scheduleSave(); }, 60); };
+        lb.append(slider('크기 (mm)', () => L.size, v => le(x => x.size = v), { min: 1, max: Math.max(50, Math.round(modelSphere().radius / (modelRoot.scale.x || 1) * 3)), step: .5 }),
+          slider('회전 (°)', () => L.rot, v => le(x => x.rot = v), { min: -180, max: 180, step: 1 }),
+          slider('불투명도', () => L.opacity, v => le(x => x.opacity = v), { min: 0, max: 1, step: .01 }),
+          slider('거칠기', () => L.rough, v => le(x => x.rough = v), { min: 0, max: 1, step: .01 }),
+          slider('클리어코트', () => L.clearcoat || 0, v => le(x => x.clearcoat = v), { min: 0, max: 1, step: .01 }),
+          checkRow('금속 포일', () => L.metal, v => le(x => x.metal = v), '박 인쇄처럼 금속 반사'),
+          el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => relocateLabel(L) }, '위치 다시 지정'), el('button', { class: 'btn sm', onclick: () => { pushUndo(); ST.labels = ST.labels.filter(x => x !== L); buildLabels(); renderProj(); scheduleSave(); } }, '삭제'))); }
+    }
+    b.append(lb);
+  } else b.append(sec('라벨', note('라벨을 붙이려면 먼저 뷰포트에서 부품을 선택하세요.')));
 }
 let _texKey = null;
 function pickTexture(key) { _texKey = key; $('texIn').click(); }
@@ -1602,7 +2034,7 @@ $('texIn').addEventListener('change', async e => {
 /* ---------- 환경 ---------- */
 function updateEnvProps() { const E = ST.env; scene.environmentIntensity = E.intensity; scene.environmentRotation.set(0, E.rotation * DEG, 0); if (E.bg === 'env') { scene.backgroundIntensity = E.intensity; scene.backgroundRotation.set(0, E.rotation * DEG, 0); scene.backgroundBlurriness = E.blur; } markEnv(); scheduleSave(); }
 function tabEnv(b) {
-  const E = ST.env, thumb = E.kind === 'studio' ? studioThumb(E.id) : E.kind === 'user' ? ENV.user.find(u => u.id === E.id)?.thumb : ENV.phList ? Object.values(ENV.phList).flat().find(a => a.id === E.id)?.thumb : '';
+  const E = ST.env, thumb = E.kind === 'studio' ? studioThumb(E.id) : E.kind === 'custom' && E.custom ? envThumb(customEnvTex(E.custom), 256) : E.kind === 'user' ? ENV.user.find(u => u.id === E.id)?.thumb : ENV.phList ? Object.values(ENV.phList).flat().find(a => a.id === E.id)?.thumb : '';
   b.append(sec('환경 (HDRI)',
     el('div', { style: `height:96px;border-radius:8px;background:#202022 url("${thumb || ''}") center/cover;margin-bottom:6px;border:1px solid var(--bd2)` }),
     row('현재', el('b', { class: 'grow' }, E.name || E.id)),
@@ -1611,6 +2043,7 @@ function tabEnv(b) {
     slider('밝기', () => E.intensity, v => { E.intensity = v; updateEnvProps(); }, { min: 0, max: 4, step: .01 }),
     slider('회전 (°)', () => E.rotation, v => { E.rotation = v; updateEnvProps(); }, { min: -180, max: 180, step: 1 }),
     note('반사 하이라이트가 원하는 위치에 오도록 환경을 회전하세요. 온라인 HDRI는 Poly Haven(CC0)에서 내려받습니다.')));
+  b.append(envEditor());
   const bg = sec('배경', segRow(null, [['env', '환경'], ['color', '색상'], ['gradient', '그라디언트'], ['transparent', '투명']], () => E.bg, v => { E.bg = v; applyEnv(); renderProj(); }));
   if (E.bg === 'env') bg.append(slider('배경 흐림', () => E.blur, v => { E.blur = v; updateEnvProps(); }, { min: 0, max: 1, step: .01 }));
   if (E.bg === 'color') bg.append(colorRow('배경 색', () => E.bgColor, v => { E.bgColor = v; applyEnv(); }));
@@ -1628,6 +2061,65 @@ function tabEnv(b) {
     note('실제 바닥면이라 그림자와 반사가 광선 추적으로 정확히 계산됩니다. 거칠기를 낮추면 거울 같은 반사 바닥이 됩니다.'));
   b.append(gr);
 }
+function envEditor() {
+  const E = ST.env, box = sec('HDRI 편집기 (조명 핀)');
+  box.append(el('div', { class: 'btns' }, el('button', { class: 'btn sm' + (ST.tool === 'highlight' ? ' pri' : ''), onclick: () => setTool(ST.tool === 'highlight' ? null : 'highlight') }, '◎ 하이라이트 지정 (모델 클릭)')));
+  if (E.kind !== 'studio' && E.kind !== 'custom') { box.append(note('사진 HDRI에서는 [하이라이트 지정]을 누르면 가장 밝은 광원이 클릭한 곳에 반사되도록 환경을 회전합니다. 조명 핀을 직접 편집하려면 내장 스튜디오를 고르세요.')); return box; }
+  if (E.kind === 'studio') { box.append(el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { pushUndo(); toCustomEnv(); applyEnv(); renderProj(); } }, '이 스튜디오 편집하기')), note('스튜디오 환경의 소프트박스(조명 핀) 위치·크기·밝기를 직접 바꿀 수 있습니다. 하이라이트 지정은 바로 써도 됩니다.')); return box; }
+  const C = E.custom, envUpd = () => { clearTimeout(envEditor.t); envEditor.t = setTimeout(() => { applyEnv(); }, 120); };
+  box.append(colorRow('위 하늘색', () => C.top, v => { C.top = v; envUpd(); }), colorRow('수평선 색', () => C.hor, v => { C.hor = v; envUpd(); }), colorRow('바닥 색', () => C.bot, v => { C.bot = v; envUpd(); }));
+  box.append(el('div', { class: 'btns' },
+    el('button', { class: 'btn sm', onclick: () => { C.lights.push({ id: newPinId(), az: 30, el: 40, w: 22, h: 16, I: 6 }); ST.curPin = C.lights.at(-1).id; applyEnv(); renderProj(); } }, '＋ 소프트박스'),
+    el('button', { class: 'btn sm', onclick: () => { C.lights.push({ id: newPinId(), az: 90, el: 15, w: 6, h: 30, I: 6 }); ST.curPin = C.lights.at(-1).id; applyEnv(); renderProj(); } }, '＋ 스트립'),
+    el('button', { class: 'btn sm', onclick: () => { C.lights.push({ id: newPinId(), az: -40, el: 40, w: 1.4, h: 1.4, I: 2500, col: '#fff3dd', disc: true }); ST.curPin = C.lights.at(-1).id; applyEnv(); renderProj(); } }, '＋ 태양'),
+    el('button', { class: 'btn sm', onclick: () => { C.lights.push({ id: newPinId(), az: 0, el: 10, w: 22, h: 22, I: 8, ring: true }); ST.curPin = C.lights.at(-1).id; applyEnv(); renderProj(); } }, '＋ 링')));
+  C.lights.forEach((l, i) => {
+    const open = ST.curPin === l.id, kind = l.disc ? '태양' : l.ring ? '링' : (l.w < l.h / 2.5 || l.h < l.w / 2.5) ? '스트립' : '소프트박스';
+    const head = el('div', { class: 'row', style: 'cursor:pointer' }, el('span', { class: 'sw', style: `--c:${l.col || '#ffffff'}` }), el('b', { class: 'grow' }, `핀 ${i + 1} · ${kind}`), el('span', { style: 'color:var(--tx3)' }, `${l.az}° / ${l.el}°${open ? ' ▾' : ' ▸'}`));
+    head.addEventListener('click', () => { ST.curPin = open ? null : l.id; renderProj(); }); box.append(head);
+    if (open) box.append(
+      slider('방위각 (°)', () => l.az, v => { l.az = v; envUpd(); }, { min: -180, max: 180, step: 1 }),
+      slider('고도 (°)', () => l.el, v => { l.el = v; envUpd(); }, { min: -30, max: 90, step: 1 }),
+      slider('너비 (°)', () => l.w, v => { l.w = v; envUpd(); }, { min: .5, max: 120, step: .5 }),
+      slider('높이 (°)', () => l.h, v => { l.h = v; envUpd(); }, { min: .5, max: 120, step: .5 }),
+      slider('밝기', () => l.I, v => { l.I = v; envUpd(); }, { min: 0, max: l.disc ? 6000 : 60, step: l.disc ? 10 : .1 }),
+      l.disc || l.ring ? null : slider('기울기 (°)', () => l.tilt || 0, v => { l.tilt = v; envUpd(); }, { min: -90, max: 90, step: 1 }),
+      colorRow('색', () => l.col || '#ffffff', v => { l.col = v; envUpd(); }),
+      el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { C.lights = C.lights.filter(x => x !== l); applyEnv(); renderProj(); } }, '핀 삭제')));
+  });
+  box.append(note('하이라이트 지정은 선택한 핀(없으면 가장 큰 핀)을 옮깁니다. 방위각 0°는 정면, 90°는 오른쪽 — 환경 회전과 함께 돌아갑니다.'));
+  return box;
+}
+async function pickLabelImage() {
+  const inp = el('input', { type: 'file', accept: 'image/*' });
+  inp.addEventListener('change', async () => { const f = inp.files[0]; if (!f) return; try { startLabelPlacement(await readImageFile(f)); } catch (e) { toast('이미지를 읽지 못했습니다.'); } });
+  inp.click();
+}
+/* ---------- 스튜디오 ---------- */
+ST.newStudioFlags = { cam: true, env: true, mat: true, img: true };
+function tabStudio(b) {
+  if (!ST.parts.length) { b.append(el('div', { class: 'empty', html: '모델을 불러온 뒤 카메라·환경·소재 조합을 스튜디오로 저장하세요.' })); return; }
+  const F = ST.newStudioFlags;
+  b.append(sec('새 스튜디오 · 베리에이션',
+    el('div', { class: 'btns' }, ...[['cam', '카메라'], ['env', '환경·조명'], ['mat', '소재 (CMF)'], ['img', '이미지']].map(([k, n]) => { const c = el('input', { type: 'checkbox' }); c.checked = F[k]; c.addEventListener('change', () => F[k] = c.checked); return el('label', { style: 'display:flex;gap:4px;align-items:center;margin-right:6px;cursor:pointer' }, c, n); })),
+    el('div', { class: 'btns' }, el('button', { class: 'btn sm pri', onclick: () => { if (!Object.values(F).some(Boolean)) return toast('저장할 항목을 하나 이상 고르세요.'); const s = captureStudio(`스튜디오 ${ST.nextStudio}`, F); ST.studios.push(s); ST.curStudio = s.id; renderProj(); scheduleSave(); toast(`${s.name} 저장`); } }, '＋ 현재 상태로 저장')),
+    note('KeyShot의 스튜디오처럼 카메라·환경·소재·이미지 설정 조합을 저장해 두고 한 번에 바꿉니다. [소재]만 체크하면 같은 장면의 CMF 베리에이션(색·소재 안)이 됩니다.')));
+  const list = el('div', { class: 'tree', style: 'max-height:none' });
+  if (!ST.studios.length) list.append(el('div', { class: 'empty', style: 'padding:14px' }, '저장된 스튜디오가 없습니다.'));
+  for (const s of ST.studios) {
+    const q = el('input', { type: 'checkbox', title: '렌더 큐에 포함' }); q.checked = s.queue; q.addEventListener('click', e => e.stopPropagation()); q.addEventListener('change', () => { s.queue = q.checked; scheduleSave(); });
+    const tags = Object.entries(s.flags).filter(([, v]) => v).map(([k]) => ({ cam: '카메라', env: '환경', mat: '소재', img: '이미지' }[k])).join('·');
+    const n = el('div', { class: 'tn' + (ST.curStudio === s.id ? ' on' : ''), style: 'padding-left:8px' }, q, el('span', { class: 'nm' }, s.name), el('span', { style: 'color:var(--tx3);font-size:11px' }, tags),
+      el('button', { class: 'eye', title: '현재 상태로 업데이트', onclick: e => { e.stopPropagation(); const u = captureStudio(s.name, s.flags); Object.assign(s, { ...u, id: s.id, queue: s.queue }); ST.nextStudio--; toast(`"${s.name}" 업데이트`); scheduleSave(); } }, '⟳'),
+      el('button', { class: 'eye', title: '이름 바꾸기', onclick: e => { e.stopPropagation(); const v = prompt('스튜디오 이름', s.name); if (v && v.trim()) { s.name = v.trim(); renderProj(); scheduleSave(); } } }, '✎'),
+      el('button', { class: 'eye', title: '삭제', onclick: e => { e.stopPropagation(); if (!confirm(`"${s.name}"을(를) 삭제할까요?`)) return; ST.studios = ST.studios.filter(x => x !== s); renderProj(); scheduleSave(); } }, '✕'));
+    n.addEventListener('click', () => applyStudio(s)); list.append(n);
+  }
+  b.append(sec(`스튜디오 (${ST.studios.length})`, list, el('div', { class: 'btns' },
+    el('button', { class: 'btn sm pri', disabled: !ST.studios.some(s => s.queue), onclick: () => openRenderDialog(true) }, '체크한 스튜디오 렌더 (렌더 큐)'),
+    el('button', { class: 'btn sm', onclick: () => { ST.studios.forEach(s => s.queue = true); renderProj(); } }, '모두 체크'), el('button', { class: 'btn sm', onclick: () => { ST.studios.forEach(s => s.queue = false); renderProj(); } }, '모두 해제')),
+    note('클릭하면 그 스튜디오로 바뀝니다. 렌더 큐는 체크한 스튜디오를 차례로 렌더해 ZIP 하나로 저장합니다.')));
+}
 /* ---------- 조명 ---------- */
 const LPRESET = { perf: ['성능', 3, 4, .6], basic: ['기본', 5, 8, .4], product: ['제품', 8, 12, .25], interior: ['실내', 12, 8, .3], jewelry: ['보석', 16, 30, .05] };
 function applyLightSettings() { if (pt) { pt.bounces = ST.light.bounces; pt.transmissiveBounces = ST.light.transBounces; pt.filterGlossyFactor = ST.light.filterGlossy; pt.reset(); } resetTimer(); }
@@ -1643,14 +2135,29 @@ function tabLight(b) {
     segRow('뷰포트 해상도', [[.5, '50%'], [.75, '75%'], [1, '100%'], ['hidpi', '고해상도']], () => L.res, v => { L.res = v === 'hidpi' ? v : +v; _vpSize = ''; layoutViewport(); scheduleSave(); }),
     segRow('렌더 방식', [['pt', '패스 트레이싱'], ['raster', '성능 모드 (빠른 미리보기)']], () => ST.mode, v => setMode(v)),
     note('노이즈 억제를 높이면 거친 반사의 반점(파이어플라이)이 줄어듭니다. 화면이 느리면 뷰포트 해상도를 낮추세요 — 최종 렌더 품질에는 영향이 없습니다.')));
-  const aux = sec('보조 조명 (에어리어 라이트)');
-  for (const [k, n] of [['key', '키 라이트'], ['fill', '필 라이트'], ['rim', '림 라이트']]) {
-    const c = L[k];
-    aux.append(checkRow(n, () => c.on, v => { c.on = v; placeAux(); renderProj(); scheduleSave(); }, ''));
-    if (c.on) aux.append(slider('　세기', () => c.int, v => { c.int = v; AUX[k].intensity = v; markLights(); }, { min: 0, max: 60, step: .5, onEnd: scheduleSave }), colorRow('　색', () => c.color, v => { c.color = v; AUX[k].color.set(v); markLights(); }, { onEnd: scheduleSave }));
+  const lm = sec(`조명 관리자 (${ST.lights.length})`, el('div', { class: 'btns' },
+    el('button', { class: 'btn sm', onclick: () => { ST.lights.push(newLight('area')); ST.curLight = ST.lights.at(-1).id; buildLights(); renderProj(); scheduleSave(); } }, '＋ 사각 조명'),
+    el('button', { class: 'btn sm', onclick: () => { ST.lights.push(newLight('spot', { el: 55 })); ST.curLight = ST.lights.at(-1).id; buildLights(); renderProj(); scheduleSave(); } }, '＋ 스팟'),
+    el('button', { class: 'btn sm', onclick: () => { ST.lights.push(newLight('point', { el: 45, dist: 1.6 })); ST.curLight = ST.lights.at(-1).id; buildLights(); renderProj(); scheduleSave(); } }, '＋ 포인트'),
+    el('button', { class: 'btn sm', onclick: () => { threePointLights(); renderProj(); scheduleSave(); } }, '3점 조명 세트')));
+  if (!ST.lights.length) lm.append(note('환경(HDRI) 조명만 쓰는 중입니다. 제품에 강조광이 필요하면 조명을 추가하세요. 뷰포트에 노란 윤곽으로 위치가 표시됩니다.'));
+  for (const Lt of ST.lights) {
+    const open = ST.curLight === Lt.id, upd = fn => { fn(Lt); updateLight(Lt); scheduleSave(); };
+    const cb = el('input', { type: 'checkbox' }); cb.checked = Lt.on; cb.addEventListener('change', () => { upd(x => x.on = cb.checked); lightHelpers(); });
+    const head = el('div', { class: 'row', style: 'cursor:pointer' }, cb, el('b', { class: 'grow' }, Lt.name), el('span', { style: 'color:var(--tx3)' }, LTYPE[Lt.type].split(' ')[0] + (open ? ' ▾' : ' ▸')));
+    head.addEventListener('click', e => { if (e.target === cb) return; ST.curLight = open ? null : Lt.id; renderProj(); }); lm.append(head);
+    if (open) lm.append(
+      slider('세기', () => Lt.int, v => upd(x => x.int = v), { min: 0, max: Lt.type === 'area' ? 60 : 30, step: .1 }),
+      colorRow('색', () => Lt.color, v => upd(x => x.color = v)),
+      slider('방위각 (°)', () => Lt.az, v => upd(x => x.az = v), { min: -180, max: 180, step: 1 }),
+      slider('고도 (°)', () => Lt.el, v => upd(x => x.el = v), { min: -30, max: 90, step: 1 }),
+      slider('거리 (×모델)', () => Lt.dist, v => upd(x => x.dist = v), { min: .6, max: 8, step: .05 }),
+      Lt.type !== 'point' ? slider(Lt.type === 'area' ? '크기 (×모델)' : '광원 크기', () => Lt.size, v => upd(x => x.size = v), { min: .05, max: 4, step: .05 }) : null,
+      Lt.type === 'spot' ? slider('조사각 (°)', () => Lt.angle, v => upd(x => x.angle = v), { min: 5, max: 80, step: 1 }) : null,
+      el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { const v = prompt('조명 이름', Lt.name); if (v) { Lt.name = v; renderProj(); scheduleSave(); } } }, '이름 바꾸기'), el('button', { class: 'btn sm', onclick: () => { ST.lights = ST.lights.filter(x => x !== Lt); buildLights(); renderProj(); scheduleSave(); } }, '삭제')));
   }
-  aux.append(note('환경광에 더해 제품을 정면·측면·뒤에서 비추는 사각 조명입니다. 모델 크기에 맞춰 자동 배치됩니다.'));
-  b.append(aux);
+  lm.append(note('방위각 0°는 정면, 90°는 오른쪽입니다. 조명은 모델 크기에 맞춰 모델 중심을 향해 배치됩니다.'));
+  b.append(lm); lightHelpers();
 }
 /* ---------- 카메라 ---------- */
 function camSph() { const o = camera.position.clone().sub(controls.target), r = o.length(); return { r, az: Math.atan2(o.x, o.z) / DEG, el: Math.asin(clamp(o.y / r, -1, 1)) / DEG }; }
@@ -1680,6 +2187,8 @@ function tabCam(b) {
       el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => setTool('focus') }, '◎ 초점 선택 (뷰포트 클릭)')),
       segRow('조리개 날', [[0, '원형'], [5, '5'], [6, '6'], [8, '8']], () => C.blades, v => { C.blades = +v; applyCamProps(); scheduleSave(); })) : null,
     note('단위가 mm라서 실제 카메라와 같은 흐림이 나옵니다. F값이 작을수록 배경이 많이 흐려집니다.')));
+  b.append(sec('구도 가이드', segRow(null, [['none', '없음'], ['thirds', '3분할'], ['golden', '황금비'], ['center', '중앙'], ['diag', '대각선']], () => ST.guide, v => { ST.guide = v; drawGuides(); syncToolbar(); scheduleSave(); }),
+    checkRow('안전 영역', () => ST.safe, v => { ST.safe = v; drawGuides(); scheduleSave(); }, '가장자리 5% 표시'), note('가이드는 화면에만 보이고 렌더 이미지에는 들어가지 않습니다.')));
 }
 controls.addEventListener('end', () => { if (ST.ptab === 'cam') renderProj(); scheduleSave(); });
 /* ---------- 이미지 ---------- */
@@ -1701,6 +2210,19 @@ function tabImg(b) {
     slider('노출 (EV)', () => I.ev, v => { I.ev = v; renderer.toneMappingExposure = Math.pow(2, v); }, { min: -3, max: 3, step: .05, onEnd: scheduleSave }),
     checkRow('노이즈 제거', () => I.denoise, v => { I.denoise = v; syncToolbar(); scheduleSave(); }, '뷰포트에 디노이즈 필터 적용'),
     note('CMF 색 비교에는 [뉴트럴]이 실제 색에 가장 가깝게 보입니다.')));
+  const P = ST.post, pe = (k, v) => { P[k] = v; updatePostFX(); clearTimeout(pe.t); pe.t = setTimeout(scheduleSave, 300); };
+  b.append(sec('이미지 스타일 (후보정)',
+    checkRow('사용', () => P.on, v => { pe('on', v); }, '뷰포트·렌더·스크린샷에 같이 적용'),
+    slider('밝기', () => P.brightness, v => pe('brightness', v), { min: .5, max: 1.5, step: .01 }),
+    slider('대비', () => P.contrast, v => pe('contrast', v), { min: .5, max: 1.6, step: .01 }),
+    slider('채도', () => P.saturation, v => pe('saturation', v), { min: 0, max: 2, step: .01 }),
+    slider('색온도', () => P.temp, v => pe('temp', v), { min: -1, max: 1, step: .01 }),
+    slider('틴트 (녹↔자)', () => P.tint, v => pe('tint', v), { min: -1, max: 1, step: .01 }),
+    slider('비네팅', () => P.vignette, v => pe('vignette', v), { min: 0, max: 1, step: .01 }),
+    slider('블룸 (빛 번짐)', () => P.bloom, v => pe('bloom', v), { min: 0, max: 1, step: .01 }),
+    P.bloom > 0 ? slider('블룸 반경', () => P.bloomRadius, v => pe('bloomRadius', v), { min: .05, max: 1, step: .01 }) : null,
+    el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { Object.assign(P, { contrast: 1, saturation: 1, brightness: 1, temp: 0, tint: 0, vignette: 0, bloom: 0, bloomRadius: .4 }); updatePostFX(); renderProj(); scheduleSave(); } }, '초기화')),
+    note('블룸은 LED·하이라이트처럼 밝은 부분이 번지는 효과입니다. 색 정확도가 중요한 CMF 비교 이미지에는 끄세요.')));
   const g = el('div', { class: 'gal' }); ST.renders.slice(0, 12).forEach(r => g.append(el('div', { class: 'g', title: `${r.name} · 클릭해서 저장`, onclick: () => download(r.url, r.name) }, el('img', { src: r.url }), el('span', {}, `${r.w}×${r.h} · ${r.time.toFixed(0)}초`))));
   b.append(sec('렌더', el('div', { class: 'btns' }, el('button', { class: 'btn pri', onclick: () => openRenderDialog() }, '렌더… (Ctrl+P)'), el('button', { class: 'btn', onclick: () => screenshot() }, '스크린샷 (P)')), ST.renders.length ? g : note('렌더 결과는 이 세션 동안 여기에 모입니다.')));
 }
@@ -1715,34 +2237,61 @@ function showModal(title, html, buttons = []) {
 }
 function closeModal() { if (RENDERING) { RJ.cancel = true; return; } $('modal').style.display = 'none'; }
 $('mclose').onclick = closeModal; $('modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal' && !RENDERING) closeModal(); });
-const RO = { name: '', format: 'png', samples: 512, denoise: true, alpha: false, scale: 1 };
-function openRenderDialog() {
+const RO = { name: '', format: 'png', samples: 512, limit: 'samples', seconds: 60, denoise: true, alpha: false, scale: 1, passes: [] };
+function openRenderDialog(queue) {
   if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
   if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
+  const qList = queue ? ST.studios.filter(x => x.queue) : null; if (queue && !qList.length) return toast('렌더 큐에 넣을 스튜디오를 체크하세요.');
   RO.name = `${(ST.model?.name || 'render').replace(/[^\w가-힣 .-]/g, '_')} ${new Date().toLocaleTimeString('ko-KR', { hour12: false }).replace(/:/g, '')}`;
   RO.alpha = ST.env.bg === 'transparent';
-  const b = el('div', { style: 'min-width:440px' }), nameIn = el('input', { type: 'text', value: RO.name, class: 'grow' }); nameIn.addEventListener('input', () => RO.name = nameIn.value);
+  const b = el('div', { style: 'min-width:460px' }), nameIn = el('input', { type: 'text', value: RO.name, class: 'grow' }); nameIn.addEventListener('input', () => RO.name = nameIn.value);
   const sizeLbl = el('b', {}), upd = () => sizeLbl.textContent = `${Math.round(ST.img.w * RO.scale)} × ${Math.round(ST.img.h * RO.scale)} px`; upd();
-  b.append(sec('출력', row('파일 이름', nameIn), segRow('형식', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], () => RO.format, v => { RO.format = v; }),
-    row('해상도', sizeLbl, el('span', { style: 'color:var(--tx3)' }, '(이미지 탭에서 변경)')),
+  const qual = el('div', {}), drawQual = () => { qual.innerHTML = ''; qual.append(RO.limit === 'samples'
+    ? selectRow('샘플 수', [[64, '64 · 초안'], [128, '128 · 빠름'], [256, '256 · 보통'], [512, '512 · 좋음'], [1024, '1024 · 높음'], [2048, '2048 · 최고'], [4096, '4096 · 유리·보석']], () => RO.samples, v => RO.samples = +v)
+    : selectRow('최대 시간', [[15, '15초'], [30, '30초'], [60, '1분'], [120, '2분'], [300, '5분'], [600, '10분'], [1800, '30분']], () => RO.seconds, v => RO.seconds = +v)); }; drawQual();
+  const passBox = el('div', { class: 'btns' }); for (const [k, n] of Object.entries(PASSES)) { const c = el('input', { type: 'checkbox' }); c.checked = RO.passes.includes(k); c.addEventListener('change', () => { RO.passes = c.checked ? [...RO.passes, k] : RO.passes.filter(x => x !== k); }); passBox.append(el('label', { style: 'display:flex;gap:4px;align-items:center;margin-right:8px;cursor:pointer' }, c, n)); }
+  b.append(sec(queue ? `렌더 큐 — 스튜디오 ${qList.length}개` : '출력', queue ? note(qList.map(x => x.name).join(' · ')) : row('파일 이름', nameIn), segRow('형식', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], () => RO.format, v => { RO.format = v; }),
+    queue ? note('해상도는 각 스튜디오의 이미지 설정을 따르고, 아래 배율이 곱해집니다.') : row('해상도', sizeLbl, el('span', { style: 'color:var(--tx3)' }, '(이미지 탭에서 변경)')),
     segRow('배율', [[.5, '×0.5'], [1, '×1'], [2, '×2']], () => RO.scale, v => { RO.scale = +v; upd(); })),
-    sec('품질', selectRow('샘플 수', [[64, '64 · 초안'], [128, '128 · 빠름'], [256, '256 · 보통'], [512, '512 · 좋음'], [1024, '1024 · 높음'], [2048, '2048 · 최고'], [4096, '4096 · 유리·보석']], () => RO.samples, v => RO.samples = +v),
+    sec('품질', segRow('렌더 기준', [['samples', '샘플 수'], ['time', '시간 제한']], () => RO.limit, v => { RO.limit = v; drawQual(); }), qual,
       checkRow('노이즈 제거', () => RO.denoise, v => RO.denoise = v, '마지막에 디노이즈 필터 적용'),
       checkRow('투명 배경', () => RO.alpha, v => RO.alpha = v, '배경을 투명하게 (PNG·WebP)'),
-      note('샘플이 많을수록 노이즈가 줄고 오래 걸립니다. 렌더 중에도 [중단]을 누르면 그때까지의 결과를 저장합니다.')));
-  showModal('렌더', b, [['취소', closeModal], ['렌더 시작', () => { const w = Math.round(ST.img.w * RO.scale), h = Math.round(ST.img.h * RO.scale); if (w * h > 8192 * 8192) return toast('해상도가 너무 큽니다.'); runRender({ ...RO, name: RO.name || 'render', w, h, alpha: RO.alpha && RO.format !== 'jpg' }); }, 'pri']]);
+      note('샘플이 많을수록 노이즈가 줄고 오래 걸립니다. 렌더 중 [중단]을 누르면 그때까지의 결과를 저장합니다. 이미지 스타일(후보정)이 함께 적용됩니다.')),
+    sec('렌더 패스 (후작업용)', passBox, note('패스를 고르면 본 이미지와 함께 ZIP으로 저장됩니다. 클라운·소재 ID는 포토샵에서 부품별 선택 영역을 만들 때 씁니다.')));
+  showModal(queue ? '렌더 큐' : '렌더', b, [['취소', closeModal], [queue ? '큐 렌더 시작' : '렌더 시작', () => {
+    const w = Math.round(ST.img.w * RO.scale), h = Math.round(ST.img.h * RO.scale); if (w * h > 8192 * 8192) return toast('해상도가 너무 큽니다.');
+    const o = { ...RO, name: RO.name || 'render', w, h, alpha: RO.alpha && RO.format !== 'jpg', passes: [...RO.passes] };
+    if (queue) runQueue(qList, o); else runRender(o); }, 'pri']]);
 }
-function renderModal(o, cv) {
-  const wrap = el('div', { class: 'rprev' }); cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.append(cv);
+function renderModal(o, cv, title) {
+  const wrap = el('div', { class: 'rprev' }); if (cv) { cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.append(cv); }
   const b = el('div', { style: `width:min(860px,88vw)` }, wrap, el('div', { class: 'pbar' }, el('i', { id: 'rj-bar' })), el('div', { id: 'rj-st', class: 'note' }, '준비 중…'));
-  showModal(`렌더 중 — ${o.w}×${o.h}`, b, [['중단', () => { RJ.cancel = true; }]]);
+  showModal(title || `렌더 중 — ${o.w}×${o.h}`, b, [['중단', () => { RJ.cancel = true; RJ.queueCancel = true; }]]);
 }
-function renderDone(rec) {
+async function renderDone(rec) {
   $('mtitle').textContent = `렌더 완료 — ${rec.w}×${rec.h}`;
   const pv = document.querySelector('#mbody .rprev'); if (pv) { pv.innerHTML = ''; pv.append(el('img', { src: rec.url, alt: rec.name })); }
+  let url = rec.url, name = rec.name;
+  if (rec.passes && rec.passes.length) { const zb = await zipBlob([{ name: rec.name, blob: rec.blob }, ...rec.passes]); url = URL.createObjectURL(zb); name = rec.name.replace(/\.\w+$/, '') + ' (패스 포함).zip'; }
   const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex';
-  f.append(el('span', { class: 'l' }, `${rec.name}`), el('button', { class: 'btn', onclick: () => { closeModal(); showGallery(); } }, '렌더 결과 모두 보기'), el('button', { class: 'btn', onclick: closeModal }, '닫기'), el('button', { class: 'btn pri', onclick: () => download(rec.url, rec.name) }, '다시 저장'));
-  download(rec.url, rec.name); toast(`렌더를 저장했습니다: ${rec.name}`);
+  f.append(el('span', { class: 'l' }, name), el('button', { class: 'btn', onclick: () => { closeModal(); showGallery(); } }, '렌더 결과 모두 보기'), el('button', { class: 'btn', onclick: closeModal }, '닫기'), el('button', { class: 'btn pri', onclick: () => download(url, name) }, '다시 저장'));
+  download(url, name); toast(`렌더를 저장했습니다: ${name}`);
+}
+function openAnimDialog() {
+  if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  if (!PT) return toast('패스 트레이서가 없어 애니메이션을 렌더할 수 없습니다.');
+  const b = el('div', { style: 'min-width:460px' }), info = el('div', { class: 'note' }), upd = () => { const W = Math.round(ST.img.w * AO.scale / 2) * 2, H = Math.round(ST.img.h * AO.scale / 2) * 2; info.textContent = `${W}×${H}px · ${AO.frames}프레임 · ${(AO.frames / AO.fps).toFixed(1)}초 분량 · 프레임당 ${AO.spf}샘플`; };
+  b.append(sec('턴테이블 (카메라가 모델 주위를 한 바퀴)',
+    selectRow('결과물', [['xr', '360° 인터랙티브 뷰어 (HTML, KeyShotXR 방식)'], ['webm', '동영상 (WebM)'], ['frames', '프레임 이미지 (PNG ZIP)']], () => AO.format, v => AO.format = v),
+    selectRow('프레임 수', [[24, '24'], [36, '36'], [48, '48'], [72, '72'], [120, '120'], [180, '180'], [240, '240']], () => AO.frames, v => { AO.frames = +v; upd(); }),
+    selectRow('회전 각도', [[360, '360° (한 바퀴)'], [180, '180°'], [90, '90°'], [45, '45° (스윙)']], () => AO.degrees, v => AO.degrees = +v),
+    segRow('방향', [[1, '시계 반대'], [-1, '시계 방향']], () => AO.dir, v => AO.dir = +v),
+    selectRow('초당 프레임', [[24, '24'], [30, '30'], [60, '60']], () => AO.fps, v => { AO.fps = +v; upd(); }),
+    selectRow('프레임 품질', [[8, '8샘플 · 초안'], [16, '16샘플'], [24, '24샘플'], [48, '48샘플'], [96, '96샘플 · 고품질']], () => AO.spf, v => { AO.spf = +v; upd(); }),
+    segRow('해상도 배율', [[.25, '×0.25'], [.5, '×0.5'], [1, '×1']], () => AO.scale, v => { AO.scale = +v; upd(); }),
+    checkRow('노이즈 제거', () => AO.denoise, v => AO.denoise = v, '프레임마다 디노이즈'), info,
+    note('지금 카메라 위치에서 시작해 모델 중심(세로축)을 돕니다. 프레임 수 × 샘플 수만큼 시간이 걸리니 먼저 ×0.25, 8샘플로 시험해 보세요.')));
+  upd(); showModal('애니메이션 렌더', b, [['취소', closeModal], ['렌더 시작', () => runAnimation({ ...AO }), 'pri']]);
 }
 function showGallery() {
   if (!ST.renders.length) return showModal('렌더 결과', '<div class="empty">아직 렌더한 이미지가 없습니다.<br>하단의 [렌더] 버튼(Ctrl+P)으로 렌더하세요.</div>', [['닫기', closeModal]]);
@@ -1762,7 +2311,10 @@ function showHelp() {
   <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>프로젝트 저장</td><td><kbd>P</kbd></td><td>스크린샷</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>취소 / 다시</td><td><kbd>F</kbd></td><td>모델에 맞추기</td></tr>
   <tr><td><kbd>M</kbd></td><td>라이브러리</td><td><kbd>Space</kbd></td><td>프로젝트</td></tr>
-  <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>숨기기 / 모두 보이기</td><td><kbd>Esc</kbd></td><td>선택 해제</td></tr></table>
+  <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>숨기기 / 모두 보이기</td><td><kbd>Esc</kbd></td><td>선택 해제</td></tr>
+  <tr><td><kbd>T</kbd> (<kbd>W</kbd>/<kbd>E</kbd>/<kbd>R</kbd>)</td><td>이동 도구 (이동/회전/크기)</td><td><kbd>G</kbd></td><td>구도 가이드</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>V</kbd></td><td>소재 복사 / 붙여넣기</td><td><kbd>Shift</kbd>+클릭 / 우클릭</td><td>소재 복사 / 붙여넣기</td></tr></table>
+  <h3>KeyShot 방식 기능</h3><ul><li><b>라벨</b>: 이미지 파일을 부품 위로 끌어다 놓으면 그 자리에 붙습니다 (소재 탭에서 크기·회전).</li><li><b>스튜디오</b>: 카메라·환경·소재 조합을 저장하고, 체크한 것들을 렌더 큐로 한 번에 렌더합니다.</li><li><b>HDRI 편집기·하이라이트 지정</b>: 환경 탭에서 소프트박스 위치를 바꾸거나, 모델을 클릭해 반사광을 그 자리로 보냅니다.</li><li><b>턴테이블</b>: 360° 뷰어(HTML)·WebM 동영상·프레임 이미지로 저장합니다.</li><li><b>K·Rhino 모델 다시 받기</b>: [지오메트리만 업데이트]를 고르면 여기서 입힌 소재·라벨·카메라가 유지됩니다.</li></ul>
   <h3>품질 팁</h3><ul><li>곡면 반사가 각지면 <b>장면 ▸ 메시 품질</b>을 [높음]·[최고]로 올리세요.</li><li>유리·투명 소재가 많으면 <b>조명 ▸ 보석</b> 프리셋을 쓰세요.</li><li>뷰포트가 느리면 툴바의 <b>성능 모드</b>나 <b>조명 ▸ 뷰포트 해상도</b>를 낮추세요. 최종 렌더 품질은 그대로입니다.</li></ul>
   <p class="note">작업은 이 브라우저에 자동 저장되어 다음에 열 때 복원됩니다. 다른 곳으로 옮길 때는 [프로젝트 저장](.kshot.json)을 쓰세요.</p></div>`, [['닫기', closeModal, 'pri']]);
 }
@@ -1781,15 +2333,19 @@ const CMD = {
   togglelib: () => showLib($('main').classList.contains('nolib')), toggleproj: () => showProj($('main').classList.contains('noproj')),
   help: () => showHelp(), hidesel: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); }, showall: () => setVisible(ST.parts, true), isolate: () => isolateSel(),
   envhdr: () => $('hdrIn').click(), rhinoopen: () => window.open('../3d-modeling/', '_blank'),
+  anim: () => openAnimDialog(), queue: () => { ST.ptab = 'studio'; showProj(true); renderProj(); }, move: () => setMoveTool(!ST.moveTool), highlight: () => setTool(ST.tool === 'highlight' ? null : 'highlight'),
+  guides: () => { const o = ['none', 'thirds', 'golden', 'center', 'diag']; ST.guide = o[(o.indexOf(ST.guide) + 1) % o.length]; drawGuides(); syncToolbar(); toast('구도 가이드: ' + { none: '없음', thirds: '3분할', golden: '황금비', center: '중앙', diag: '대각선' }[ST.guide]); scheduleSave(); },
+  label: () => { if (!ST.sel) return toast('라벨을 붙일 부품을 먼저 선택하세요 — 또는 이미지 파일을 부품 위로 끌어다 놓으세요.'); pickLabelImage(); },
+  copymat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) copyMaterial(p); else toast('부품을 선택하세요.'); }, pastemat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) pasteMaterial(p); else toast('부품을 선택하세요.'); },
 };
 document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && CMD[b.dataset.cmd]) { CMD[b.dataset.cmd](); } });
 const MENUS = {
   file: [['새로 시작', 'newproj'], ['가져오기…', 'import', 'Ctrl+I'], ['K·Rhino 최근 작업 불러오기', 'rhino'], ['K·Rhino 열기 (새 탭)', 'rhinoopen'], ['데모 모델', 'demo'], '-', ['프로젝트 열기…', 'openproj', 'Ctrl+O'], ['프로젝트 저장', 'saveproj', 'Ctrl+S'], '-', ['스크린샷', 'shot', 'P'], ['렌더…', 'render', 'Ctrl+P']],
-  edit: [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
-  env: () => [...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['온라인 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'ph:studio'; showLib(true); renderLib(); }]],
+  edit: () => [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['소재 복사', 'copymat', 'Ctrl+C / Shift+클릭'], ['소재 붙여넣기 (연결)', 'pastemat', 'Ctrl+V / Shift+우클릭'], ['라벨 추가…', 'label'], '-', ['이동 도구', 'move', 'T', ST.moveTool], ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
+  env: () => [['하이라이트 지정', 'highlight'], '-', ...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['온라인 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'ph:studio'; showLib(true); renderLib(); }]],
   cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
-  render: () => [['렌더…', 'render', 'Ctrl+P'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거', 'denoise', '', ST.img.denoise]],
-  view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['스크린샷', 'shot', 'P']],
+  render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거', 'denoise', '', ST.img.denoise]],
+  view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['구도 가이드 바꾸기', 'guides', 'G'], ['스크린샷', 'shot', 'P']],
   help: [['사용법 · 단축키', 'help'], ['K·Rhino 열기', 'rhinoopen']],
 };
 function hideMenu() { $('menu').style.display = 'none'; document.querySelectorAll('#menubar .mi').forEach(m => m.classList.remove('on')); }
@@ -1809,6 +2365,9 @@ function showCtx(x, y, p) {
   if (p) {
     c.append(el('div', { class: 'hd' }, `${p.name} · ${ST.mats[p.matKey]?.name}`));
     add('소재 편집', () => select(p.id, true)); if (usersOf(p.matKey).length > 1) add('이 부품만 소재 분리', () => unlinkPart(p));
+    add('소재 복사', () => copyMaterial(p)); if (ST.clip) { add('소재 붙여넣기 (연결)', () => pasteMaterial(p)); add('소재 붙여넣기 (사본)', () => pasteMaterial(p, true)); }
+    add('라벨 추가…', () => { select(p.id); pickLabelImage(); }); add('이동 도구', () => { select(p.id); setMoveTool(true); }); add('위치 초기화', () => resetTransform([p]));
+    add('여기로 하이라이트', () => { const h = pick(x, y); if (h) setHighlightAt(h); });
     add('이 부품 숨기기', () => setVisible([p], false)); add('이 부품만 보기', () => { select(p.id); isolateSel(); });
     add('여기에 초점 맞추기', () => { const h = pick(x, y); if (h) { ST.cam.focus = Math.round(h.dist); ST.cam.focusSet = true; ST.cam.dof = true; applyCamProps(); toast(`초점: ${Math.round(h.dist)} mm`); if (ST.ptab === 'cam') renderProj(); } });
     c.append(el('hr'));
@@ -1819,7 +2378,7 @@ function showCtx(x, y, p) {
 document.addEventListener('keydown', e => {
   const t = e.target, typing = t && (t.tagName === 'INPUT' && !['checkbox', 'range', 'color'].includes(t.type) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-  if (e.key === 'Escape') { if ($('modal').style.display === 'flex') closeModal(); else if (ST.tool) setTool(null); else { hideMenu(); hideCtx(); select(null); } return; }
+  if (e.key === 'Escape') { if ($('modal').style.display === 'flex') closeModal(); else if (ST.tool) { setTool(null); if (ST.ptab === 'env') renderProj(); } else if (ST.moveTool) setMoveTool(false); else { hideMenu(); hideCtx(); select(null); } return; }
   if (typing) return;
   if (ctrl && k === 'i') { e.preventDefault(); CMD.import(); }
   else if (ctrl && k === 'o') { e.preventDefault(); CMD.openproj(); }
@@ -1827,6 +2386,8 @@ document.addEventListener('keydown', e => {
   else if (ctrl && k === 'p') { e.preventDefault(); CMD.render(); }
   else if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
   else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if (ctrl && k === 'c' && ST.sel) { e.preventDefault(); CMD.copymat(); }
+  else if (ctrl && k === 'v' && ST.sel) { e.preventDefault(); CMD.pastemat(); }
   else if (ctrl) return;
   else if (k === ' ') { e.preventDefault(); CMD.toggleproj(); }
   else if (k === 'm') CMD.togglelib();
@@ -1834,6 +2395,9 @@ document.addEventListener('keydown', e => {
   else if (k === 'f') CMD.fit();
   else if (k === 'h' && e.shiftKey) CMD.showall();
   else if (k === 'h') CMD.hidesel();
+  else if (k === 't') CMD.move();
+  else if (k === 'g') CMD.guides();
+  else if (ST.moveTool && ['w', 'e', 'r'].includes(k)) { tc.setMode({ w: 'translate', e: 'rotate', r: 'scale' }[k]); if (ST.ptab === 'scene') renderProj(); }
 });
 $('fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
 $('projIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { busy(true, '프로젝트 여는 중…'); await openProject(await f.text()); } catch (err) { toast('프로젝트를 열지 못했습니다: ' + err.message, 5000); } finally { busy(false); } });
@@ -1841,6 +2405,7 @@ $('projIn').addEventListener('change', async e => { const f = e.target.files[0];
 /* =========================================================
    INIT
    ========================================================= */
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); toast('그래픽 메모리가 부족해 화면이 멈췄습니다. 페이지를 새로 고치세요 — 작업은 자동 저장되어 있습니다.', 10000); });
 applyImage(); setFocal(ST.cam.focal); applyCamProps(); applyLightSettings(); layoutViewport();
 let restored = false;
 try { const snap = await idbGet('autosave'); if (snap && snap.parts && snap.parts.length) { await restoreProject(snap); restored = true; toast('이전 작업을 복원했습니다.'); } } catch (e) { console.warn('autosave restore', e); }
@@ -1848,9 +2413,9 @@ if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').sty
 applyLightSettings(); applyCamProps();
 AS.ready = true; renderLib(); renderProj(); syncToolbar();
 if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
-if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); await importFromRhino(); }
-window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, get pt() { return pt; } };
+window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, get pt() { return pt; } };
 frame();
+if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); importFromRhino(); }
 </script>
 </body>
 </html>
