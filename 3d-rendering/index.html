@@ -273,7 +273,7 @@ const ST = {
   env: { kind: 'studio', id: 'startup', name: '스타트업 스튜디오', intensity: 1, rotation: 0, bg: 'gradient', bgColor: '#c9cbcf', bgTop: '#e4e5e8', bgBottom: '#a9abb0', blur: 0, ground: 'contact', shadowOpacity: .7, shadowSoft: .45, floorColor: '#d6d7da', floorRough: .35, floorFade: .6 },
   light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 2048, res: 1 },
   cam: { focal: 50, dof: false, fStop: 4, focus: 300, blades: 6, locked: false, saved: [], cur: -1 },
-  img: { w: 1920, h: 1080, lockAspect: true, fit: true, tone: 'agx', ev: 0, denoise: true },
+  img: { w: 1920, h: 1080, lockAspect: true, fit: true, tone: 'agx', ev: 0, denoiseMode: navigator.gpu ? 'ai' : 'basic', aiQuality: 'balanced' },
   mode: PT ? 'pt' : 'raster', paused: false, tool: null, up: 'Z', unit: 'mm', quality: 'high',
   undo: [], redo: [], renders: [], dirty: false,
 };
@@ -310,13 +310,13 @@ if (PT && pt) {
   denoiseMat = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: renderer.getContextAttributes().premultipliedAlpha });
   pt.renderToCanvasCallback = (target, r, quad) => {
     const auto = r.autoClear; r.autoClear = false;
-    if (ST.img.denoise && pt.samples > 1 && quad.material.opacity >= 1) { denoiseMat.map = target.texture; const m = quad.material; quad.material = denoiseMat; quad.render(r); quad.material = m; }
+    if ((ST.img.denoiseMode === 'basic' || (ST.img.denoiseMode === 'ai' && AI.failed)) && pt.samples > 1 && quad.material.opacity >= 1) { denoiseMat.map = target.texture; const m = quad.material; quad.material = denoiseMat; quad.render(r); quad.material = m; }
     else quad.render(r);
     r.autoClear = auto;
   };
 }
 const RT = { t0: performance.now(), samples: 0, need: true, sceneDirty: true, matDirty: false, envDirty: true, lightDirty: false, camDirty: false };
-function resetTimer() { RT.t0 = performance.now(); }
+function resetTimer() { RT.t0 = performance.now(); if (typeof aiInvalidate === 'function') aiInvalidate(); }
 function markScene() { RT.sceneDirty = true; resetTimer(); }
 function markMats() { RT.matDirty = true; resetTimer(); }
 function markEnv() { RT.envDirty = true; resetTimer(); }
@@ -1279,7 +1279,8 @@ function hud() {
     if (!done) RT.tEnd = now;
     const t = ((RT.tEnd || now) - RT.t0) / 1000;
     $('st-samp').textContent = done ? `완료 · ${s} 샘플` : `샘플 ${s}${max < 1e9 ? ' / ' + max : ''}`;
-    HUD.textContent = `${ST.paused ? '일시정지 · ' : ''}${s} 샘플 · ${t.toFixed(1)}초 · ${W}×${H}px`;
+    const dn = ST.img.denoiseMode === 'ai' ? (AI.failed ? ' · 기본 노이즈 제거' : AI.valid ? ` · AI 노이즈 제거 (${AI.at}샘플 기준, ${Math.round(AI.ms)}ms)` : AI.busy ? ' · AI 노이즈 제거 중…' : ' · AI 노이즈 제거 대기') : ST.img.denoiseMode === 'basic' ? ' · 기본 노이즈 제거' : '';
+    HUD.textContent = `${ST.paused ? '일시정지 · ' : ''}${s} 샘플 · ${t.toFixed(1)}초 · ${W}×${H}px${dn}`;
   } else { $('st-samp').textContent = '미리보기'; HUD.textContent = `성능 모드 · ${W}×${H}px`; }
 }
 let RENDERING = false;
@@ -1297,7 +1298,11 @@ function frame() {
         if (RT.camDirty) { pt.updateCamera(); RT.camDirty = false; }
       }
       pt.pausePathTracing = ST.paused || pt.samples >= ST.light.maxSamples;
+      const due = aiDue(), showAI = aiOn() && AI.valid;
+      pt.renderToCanvas = !showAI || due;
       pt.renderSample();
+      if (due) aiCapture();
+      if (showAI) aiDraw();
     } catch (e) { console.error(e); toast('패스 트레이서 오류 — 성능 모드로 전환합니다: ' + e.message, 5000); ST.mode = 'raster'; syncToolbar(); }
   } else {
     RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false;
@@ -1307,7 +1312,7 @@ function frame() {
 }
 function setMode(m) { if (m === 'pt' && !pt) return toast('이 브라우저에서는 패스 트레이서를 쓸 수 없습니다 (WebGL2 필요).'); ST.mode = m; markScene(); syncToolbar(); renderProj(); scheduleSave(); }
 function syncToolbar() {
-  $('tb-guide').classList.toggle('on', ST.guide !== 'none'); $('tb-move').classList.toggle('on', ST.moveTool); $('tb-perf').classList.toggle('on', ST.mode === 'raster'); $('tb-pause').classList.toggle('on', ST.paused); $('tb-dn').classList.toggle('on', ST.img.denoise); $('tb-lock').classList.toggle('on', ST.cam.locked);
+  $('tb-guide').classList.toggle('on', ST.guide !== 'none'); $('tb-move').classList.toggle('on', ST.moveTool); $('tb-perf').classList.toggle('on', ST.mode === 'raster'); $('tb-pause').classList.toggle('on', ST.paused); $('tb-dn').classList.toggle('on', ST.img.denoiseMode !== 'off'); $('tb-dn').lastChild.textContent = ST.img.denoiseMode === 'ai' && !AI.failed ? 'AI 노이즈 제거' : '노이즈 제거'; $('tb-lock').classList.toggle('on', ST.cam.locked);
   const m = $('st-mode'); m.textContent = ST.mode === 'pt' ? (ST.paused ? '일시정지' : '패스 트레이싱') : '성능 모드'; m.classList.toggle('pt', ST.mode === 'pt');
   $('main').classList.contains('nolib') ? $('rb-lib').classList.remove('on') : $('rb-lib').classList.add('on');
   $('main').classList.contains('noproj') ? $('rb-proj').classList.remove('on') : $('rb-proj').classList.add('on');
@@ -1343,7 +1348,11 @@ async function runRender(o) {
     }
     if (os.p2.samples < 1) throw new Error(RJ.cancel ? '취소됨' : '샘플을 렌더하지 못했습니다');
     os.finalize();
-    const out = postProcess(os.cv), type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
+    let src = os.cv;
+    if (o.denoise === 'ai') { $('rj-st').textContent = 'AI 노이즈 제거 중 (Intel OIDN)…'; await raf();
+      try { const d = await aiDenoiseImage(os.cv, os.cam2, !!o.alpha); if (d) { src = d; const wrap2 = document.querySelector('#mbody .rprev'); if (wrap2) { d.style.cssText = os.cv.style.cssText; wrap2.innerHTML = ''; wrap2.append(d); } } }
+      catch (e) { aiFail(e); os.finalizeBasic(); src = os.cv; } }
+    const out = postProcess(src), type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
     if (o.format === 'jpg') { const g = out.getContext('2d'); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); }
     const blob = await canvasBlob(out, type, .95), name = `${o.name}.${o.format}`, secs = (performance.now() - t0) / 1000;
     let passes = [];
@@ -1378,6 +1387,7 @@ async function restoreProject(s, opts = {}) {
   ST.lights = s.lights || []; ST.nextLight = s.nextLight || (Math.max(0, ...ST.lights.map(l => l.id)) + 1);
   if (!s.lights && s.light) { const L0 = s.light || {}; [['key', '키 라이트', -45, 38, 2.4], ['fill', '필 라이트', 65, 12, 3], ['rim', '림 라이트', 165, 42, 2.4]].forEach(([k, n, az, el, d]) => { if (L0[k] && L0[k].on) ST.lights.push(newLight('area', { name: n, az, el, dist: d, int: L0[k].int, color: L0[k].color, size: 1.3 })); }); }
   ST.labels = s.labels || []; ST.nextLabel = s.nextLabel || (Math.max(0, ...ST.labels.map(l => l.id)) + 1);
+  if (s.img && s.img.denoiseMode === undefined) s.img.denoiseMode = s.img.denoise === false ? 'off' : (navigator.gpu ? 'ai' : 'basic');
   if (s.post) Object.assign(ST.post, s.post); ST.guide = s.guide || 'none'; ST.safe = !!s.safe; Object.assign(ST.img, s.img || {}); const cv = s.cam?.view; Object.assign(ST.cam, s.cam || {}); delete ST.cam.view;
   const studios = s.studios || []; ST.mats = s.mats || {}; ST.nextMat = s.nextMat || 1; ST.nextPart = s.nextPart || 1; ST.up = s.up || 'Z'; ST.unit = s.unit || 'mm'; ST.quality = s.quality || 'high'; ST.model = s.model;
   if (s.mode && (s.mode === 'raster' || pt)) ST.mode = s.mode;
@@ -1594,13 +1604,14 @@ function makeOffscreen(W, H, o) {
   if (o.denoise) { st.dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: true }); st.dn.sigma = 4; st.dn.kSigma = 1; st.dn.threshold = .02; }
   const prevCb = p2.renderToCanvasCallback;
   p2.renderToCanvasCallback = (target, r, quad) => { if (st.dn && st.final) { st.dn.map = target.texture; const m = quad.material; quad.material = st.dn; quad.render(r); quad.material = m; } else prevCb(target, r, quad); };
-  const finalize = () => { st.final = true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
+  const finalize = () => { st.final = o.denoise === 'basic' || o.denoise === true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
+  const finalizeBasic = () => { st.final = true; p2.pausePathTracing = true; p2.renderSample(); st.final = false; p2.pausePathTracing = false; };
   const dispose = () => { try { st.dn && st.dn.dispose(); } catch (e) { } try { p2.dispose(); } catch (e) { } try { r2.dispose(); r2.forceContextLoss(); } catch (e) { } };
-  return { cv, r2, p2, cam2, finalize, dispose };
+  return { cv, r2, p2, cam2, finalize, finalizeBasic, dispose };
 }
 
 /* ---------- turntable animation → interactive 360° viewer (KeyShotXR style), WebM video, or frames ---------- */
-const AO = { frames: 72, fps: 30, degrees: 360, spf: 24, scale: .5, dir: 1, format: 'xr', denoise: true };
+const AO = { frames: 72, fps: 30, degrees: 360, spf: 16, scale: .5, dir: 1, format: 'xr', denoise: navigator.gpu ? 'ai' : 'basic' };
 async function runAnimation(o) {
   if (!PT) return toast('패스 트레이서가 없어 애니메이션을 렌더할 수 없습니다.');
   if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
@@ -1626,7 +1637,9 @@ async function runAnimation(o) {
       let last = 0;
       while (os.p2.samples < o.spf && !RJ.cancel) { os.p2.renderSample(); const now = performance.now(); if (now - last > 200) { last = now; const done = i + os.p2.samples / o.spf, el = (now - t0) / 1000; $('rj-bar').style.width = (done / o.frames * 100).toFixed(1) + '%'; $('rj-st').textContent = `프레임 ${i + 1} / ${o.frames} · ${el.toFixed(0)}초 경과 · 약 ${Math.ceil(el / Math.max(done, .01) * (o.frames - done))}초 남음`; await raf(); } }
       if (RJ.cancel) break;
-      os.finalize(); const fc = postProcess(os.cv);
+      os.finalize(); let fsrc = os.cv;
+      if (o.denoise === 'ai') { try { const d = await aiDenoiseImage(os.cv, os.cam2, !scene.background); if (d) fsrc = d; } catch (e) { aiFail(e); o.denoise = 'basic'; os.finalizeBasic(); } }
+      const fc = postProcess(fsrc);
       if (o.format === 'xr') frames.push(scene.background ? fc.toDataURL('image/jpeg', .88) : fc.toDataURL('image/webp', .9));
       else if (o.format === 'frames') files.push({ name: `frame_${String(i).padStart(4, '0')}.png`, blob: await canvasBlob(fc) });
       else { const vf = new VideoFrame(fc, { timestamp: Math.round(i * 1e6 / o.fps), duration: Math.round(1e6 / o.fps) }); enc.encode(vf, { keyFrame: i % (o.fps * 2) === 0 }); vf.close(); while (enc.encodeQueueSize > 4) await raf(); }
@@ -1757,6 +1770,93 @@ function toCustomEnv() {
   base.lights = (base.lights || []).map(l => ({ id: l.id || newPinId(), ...l })); base.id = 'custom'; base.name = (E.name || base.name || '스튜디오').replace(/ \(편집\)$/, '') + ' (편집)';
   E.custom = base; E.kind = 'custom'; E.id = 'custom'; E.name = base.name;
 }
+
+/* =========================================================
+   AI DENOISER — Intel Open Image Denoise (the denoiser KeyShot/Blender use) running on WebGPU
+   (pmndrs "denoiser": OIDN U-Net weights, WGSL / WebNN). Guided by noise-free albedo + normal passes.
+   The path tracer itself stays on WebGL (its WebGPU version is not stable yet).
+   ========================================================= */
+const DENOISER_URL = 'https://cdn.jsdelivr.net/npm/denoiser@2.1.0/dist/index.mjs';
+const AI = { p: null, dn: null, failed: '', gen: 0, valid: false, busy: false, step: 0, tex: null, at: 0, ms: 0, warned: false };
+function aiOn() { return ST.img.denoiseMode === 'ai' && !AI.failed; }
+async function aiDenoiser() {
+  if (AI.dn) { if (AI.dn.quality !== ST.img.aiQuality) AI.dn.quality = ST.img.aiQuality; return AI.dn; }
+  if (AI.failed) throw new Error(AI.failed);
+  if (!navigator.gpu) { AI.failed = '이 브라우저에서 WebGPU를 쓸 수 없습니다 (Chrome·Edge 최신 버전 필요)'; throw new Error(AI.failed); }
+  if (!AI.p) AI.p = (async () => {
+    status('AI 노이즈 제거(OIDN) 준비 중… 처음 한 번 모델을 내려받습니다');
+    const m = await import(DENOISER_URL);
+    const d = await m.Denoiser.create({ precision: 'fp16', quality: ST.img.aiQuality || 'balanced' });
+    AI.dn = d; status('AI 노이즈 제거 준비 완료'); return d;
+  })().catch(e => { AI.p = null; AI.failed = (e && e.message) || String(e); throw e; });
+  return AI.p;
+}
+/* noise-free guide passes rendered with the same camera: albedo (linear base colour) and view-space normals */
+let auxR = null;
+function auxRenderer(W, H) {
+  if (!auxR) { auxR = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); auxR.setPixelRatio(1); auxR.toneMapping = THREE.NoToneMapping; auxR.outputColorSpace = THREE.LinearSRGBColorSpace; }
+  auxR.setSize(W, H, false); return auxR;
+}
+function copyCanvas(src) { const c = document.createElement('canvas'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); return c; }
+function renderAux(W, H, cam) {
+  const r = auxRenderer(W, H), swaps = [], made = [];
+  const meshes = []; modelRoot.traverseVisible(o => { if (o.isMesh) meshes.push(o); }); groundG.traverseVisible(o => { if (o.isMesh) meshes.push(o); });
+  const prevBg = scene.background, prevEnv = scene.environment, aux = auxG.visible;
+  try {
+    for (const o of meshes) {
+      const m = o.material, d = o.userData.part ? ST.mats[o.userData.part.matKey] : null, flat = d && d.type === 'flat';
+      const col = flat ? m.emissive.clone() : (m.transmission > .5 ? new THREE.Color(1, 1, 1) : m.color.clone());
+      if (!flat && m.emissiveIntensity > 0 && (m.emissive.r + m.emissive.g + m.emissive.b) > 0) col.copy(m.emissive);
+      const b = new THREE.MeshBasicMaterial({ color: col, map: flat ? m.emissiveMap : m.map, alphaMap: m.alphaMap || null, transparent: m.transparent, opacity: m.opacity, side: m.side, depthWrite: m.depthWrite });
+      swaps.push([o, m]); made.push(b); o.material = b;
+    }
+    auxG.visible = false; scene.environment = null;
+    r.setClearColor(0x000000, 0); r.render(scene, cam); const albedo = copyCanvas(r.domElement);
+    const nm = new THREE.MeshNormalMaterial({ side: THREE.DoubleSide }); made.push(nm);
+    for (const [o, m] of swaps) o.material = o.material.transparent && o.material.opacity < .5 ? o.material : nm;
+    scene.background = null; r.setClearColor(0x808080, 1); r.render(scene, cam); const normal = copyCanvas(r.domElement);
+    return { albedo, normal };
+  } finally { for (const [o, m] of swaps) o.material = m; made.forEach(m => m.dispose()); scene.background = prevBg; scene.environment = prevEnv; auxG.visible = aux; }
+}
+/* src: canvas / ImageBitmap of the tone-mapped path-traced frame → denoised canvas (alpha kept) */
+async function aiDenoiseImage(src, cam, keepAlpha) {
+  const dn = await aiDenoiser(); const W = src.width, H = src.height;
+  const aux = renderAux(W, H, cam), t0 = performance.now();
+  const out = await dn.denoise(src, { albedo: aux.albedo, normal: aux.normal, srgb: true });
+  if (!out) return null;
+  AI.ms = performance.now() - t0;
+  if (out.width !== W || out.height !== H) throw new Error('AI 노이즈 제거 결과 크기가 다릅니다');
+  if (keepAlpha) { const a = copyCanvas(src).getContext('2d').getImageData(0, 0, W, H).data; for (let i = 3; i < a.length; i += 4) out.data[i] = a[i]; }
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').putImageData(out, 0, 0); return cv;
+}
+function aiFail(e) {
+  AI.failed = AI.failed || (e && e.message) || String(e); console.warn('AI denoiser', e);
+  if (!AI.warned) { AI.warned = true; toast('AI 노이즈 제거를 쓸 수 없어 기본 노이즈 제거로 바꿉니다 — ' + AI.failed, 7000); }
+  if (ST.img.denoiseMode === 'ai') { ST.img.denoiseMode = 'basic'; syncToolbar(); if (ST.ptab === 'img') renderProj(); }
+}
+/* viewport: denoise at growing sample counts while the image keeps accumulating (KeyShot-style live denoise) */
+const AI_STEPS = [12, 48, 160, 480, 1200, 3000];
+function aiInvalidate() { AI.gen++; AI.valid = false; AI.step = 0; if (AI.busy && AI.dn) { try { AI.dn.abort(); } catch (e) { } } }
+const aiQuad = (() => { const sc = new THREE.Scene(), cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1), m = new THREE.MeshBasicMaterial({ toneMapped: false, transparent: true, depthTest: false, depthWrite: false }), q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), m); q.frustumCulled = false; sc.add(q); return { sc, cam, m }; })();
+function aiDue() {
+  if (!aiOn() || AI.busy || ST.dragging) return false;
+  const max = ST.light.maxSamples, steps = AI_STEPS.filter(x => x < max).concat(max < 1e9 ? [max] : []);
+  if (AI.step >= steps.length) return false;
+  const s = pt.samples; if (s < steps[AI.step]) return false;
+  while (AI.step < steps.length && s >= steps[AI.step]) AI.step++;
+  return true;
+}
+function aiCapture() {
+  const gen = AI.gen, s = Math.floor(pt.samples); AI.busy = true;
+  createImageBitmap(renderer.domElement).then(async bmp => {
+    try { const cv = await aiDenoiseImage(bmp, camera, ST.env.bg === 'transparent'); if (!cv || gen !== AI.gen) return;
+      if (AI.tex) AI.tex.dispose(); AI.tex = new THREE.CanvasTexture(cv); AI.tex.colorSpace = THREE.SRGBColorSpace; AI.tex.minFilter = AI.tex.magFilter = THREE.LinearFilter; AI.tex.generateMipmaps = false;
+      aiQuad.m.map = AI.tex; aiQuad.m.needsUpdate = true; AI.valid = true; AI.at = s; }
+    catch (e) { if (gen === AI.gen) aiFail(e); }
+    finally { AI.busy = false; bmp.close(); }
+  }).catch(e => { AI.busy = false; aiFail(e); });
+}
+function aiDraw() { if (!AI.valid || !AI.tex) return; const a = renderer.autoClear; renderer.autoClear = true; renderer.setClearColor(0x000000, 0); renderer.render(aiQuad.sc, aiQuad.cam); renderer.autoClear = a; }
 
 /* =========================================================
    SMALL DOM HELPERS
@@ -2208,7 +2308,9 @@ function tabImg(b) {
   b.append(sec('색 · 톤',
     selectRow('톤 매핑', [['agx', 'AgX (자연스러운 사진 톤)'], ['aces', 'ACES 필믹 (대비 강함)'], ['neutral', '뉴트럴 (색 정확도 우선)'], ['linear', '리니어 (보정 없음)']], () => I.tone, v => { I.tone = v; applyImage(); scheduleSave(); }),
     slider('노출 (EV)', () => I.ev, v => { I.ev = v; renderer.toneMappingExposure = Math.pow(2, v); }, { min: -3, max: 3, step: .05, onEnd: scheduleSave }),
-    checkRow('노이즈 제거', () => I.denoise, v => { I.denoise = v; syncToolbar(); scheduleSave(); }, '뷰포트에 디노이즈 필터 적용'),
+    selectRow('노이즈 제거', [['ai', 'AI (Intel OIDN · WebGPU)'], ['basic', '기본 필터'], ['off', '끔 (원본 노이즈)']], () => I.denoiseMode, v => { I.denoiseMode = v; if (v === 'ai') { AI.failed = ''; AI.warned = false; } aiInvalidate(); syncToolbar(); scheduleSave(); renderProj(); }),
+    I.denoiseMode === 'ai' ? selectRow('AI 품질', [['fast', '빠름'], ['balanced', '균형 (권장)'], ['high', '높음']], () => I.aiQuality, v => { I.aiQuality = v; aiInvalidate(); scheduleSave(); }) : null,
+    I.denoiseMode === 'ai' ? note(AI.failed ? `⚠ AI 노이즈 제거를 쓸 수 없습니다: ${esc(AI.failed)}` : 'KeyShot·Blender가 쓰는 Intel OIDN 신경망을 브라우저의 WebGPU로 돌립니다. 알베도·노멀 가이드를 함께 써서 결이 뭉개지지 않습니다. 처음 한 번 모델(약 2MB)을 내려받습니다.') : null,
     note('CMF 색 비교에는 [뉴트럴]이 실제 색에 가장 가깝게 보입니다.')));
   const P = ST.post, pe = (k, v) => { P[k] = v; updatePostFX(); clearTimeout(pe.t); pe.t = setTimeout(scheduleSave, 300); };
   b.append(sec('이미지 스타일 (후보정)',
@@ -2237,7 +2339,7 @@ function showModal(title, html, buttons = []) {
 }
 function closeModal() { if (RENDERING) { RJ.cancel = true; return; } $('modal').style.display = 'none'; }
 $('mclose').onclick = closeModal; $('modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal' && !RENDERING) closeModal(); });
-const RO = { name: '', format: 'png', samples: 512, limit: 'samples', seconds: 60, denoise: true, alpha: false, scale: 1, passes: [] };
+const RO = { name: '', format: 'png', samples: 256, limit: 'samples', seconds: 60, denoise: navigator.gpu ? 'ai' : 'basic', alpha: false, scale: 1, passes: [] };
 function openRenderDialog(queue) {
   if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
   if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
@@ -2254,9 +2356,9 @@ function openRenderDialog(queue) {
     queue ? note('해상도는 각 스튜디오의 이미지 설정을 따르고, 아래 배율이 곱해집니다.') : row('해상도', sizeLbl, el('span', { style: 'color:var(--tx3)' }, '(이미지 탭에서 변경)')),
     segRow('배율', [[.5, '×0.5'], [1, '×1'], [2, '×2']], () => RO.scale, v => { RO.scale = +v; upd(); })),
     sec('품질', segRow('렌더 기준', [['samples', '샘플 수'], ['time', '시간 제한']], () => RO.limit, v => { RO.limit = v; drawQual(); }), qual,
-      checkRow('노이즈 제거', () => RO.denoise, v => RO.denoise = v, '마지막에 디노이즈 필터 적용'),
+      selectRow('노이즈 제거', [['ai', 'AI (Intel OIDN) — 권장'], ['basic', '기본 필터'], ['off', '없음']], () => AI.failed && RO.denoise === 'ai' ? 'basic' : RO.denoise, v => RO.denoise = v),
       checkRow('투명 배경', () => RO.alpha, v => RO.alpha = v, '배경을 투명하게 (PNG·WebP)'),
-      note('샘플이 많을수록 노이즈가 줄고 오래 걸립니다. 렌더 중 [중단]을 누르면 그때까지의 결과를 저장합니다. 이미지 스타일(후보정)이 함께 적용됩니다.')),
+      note('AI 노이즈 제거를 쓰면 256샘플로도 깨끗합니다. 샘플이 많을수록 미세한 디테일이 정확해지고 오래 걸립니다. 렌더 중 [중단]을 누르면 그때까지의 결과를 저장합니다. 이미지 스타일(후보정)이 함께 적용됩니다.')),
     sec('렌더 패스 (후작업용)', passBox, note('패스를 고르면 본 이미지와 함께 ZIP으로 저장됩니다. 클라운·소재 ID는 포토샵에서 부품별 선택 영역을 만들 때 씁니다.')));
   showModal(queue ? '렌더 큐' : '렌더', b, [['취소', closeModal], [queue ? '큐 렌더 시작' : '렌더 시작', () => {
     const w = Math.round(ST.img.w * RO.scale), h = Math.round(ST.img.h * RO.scale); if (w * h > 8192 * 8192) return toast('해상도가 너무 큽니다.');
@@ -2289,7 +2391,7 @@ function openAnimDialog() {
     selectRow('초당 프레임', [[24, '24'], [30, '30'], [60, '60']], () => AO.fps, v => { AO.fps = +v; upd(); }),
     selectRow('프레임 품질', [[8, '8샘플 · 초안'], [16, '16샘플'], [24, '24샘플'], [48, '48샘플'], [96, '96샘플 · 고품질']], () => AO.spf, v => { AO.spf = +v; upd(); }),
     segRow('해상도 배율', [[.25, '×0.25'], [.5, '×0.5'], [1, '×1']], () => AO.scale, v => { AO.scale = +v; upd(); }),
-    checkRow('노이즈 제거', () => AO.denoise, v => AO.denoise = v, '프레임마다 디노이즈'), info,
+    selectRow('노이즈 제거', [['ai', 'AI (Intel OIDN) — 권장'], ['basic', '기본 필터'], ['off', '없음']], () => AI.failed && AO.denoise === 'ai' ? 'basic' : AO.denoise, v => AO.denoise = v), info,
     note('지금 카메라 위치에서 시작해 모델 중심(세로축)을 돕니다. 프레임 수 × 샘플 수만큼 시간이 걸리니 먼저 ×0.25, 8샘플로 시험해 보세요.')));
   upd(); showModal('애니메이션 렌더', b, [['취소', closeModal], ['렌더 시작', () => runAnimation({ ...AO }), 'pri']]);
 }
@@ -2315,7 +2417,7 @@ function showHelp() {
   <tr><td><kbd>T</kbd> (<kbd>W</kbd>/<kbd>E</kbd>/<kbd>R</kbd>)</td><td>이동 도구 (이동/회전/크기)</td><td><kbd>G</kbd></td><td>구도 가이드</td></tr>
   <tr><td><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>V</kbd></td><td>소재 복사 / 붙여넣기</td><td><kbd>Shift</kbd>+클릭 / 우클릭</td><td>소재 복사 / 붙여넣기</td></tr></table>
   <h3>KeyShot 방식 기능</h3><ul><li><b>라벨</b>: 이미지 파일을 부품 위로 끌어다 놓으면 그 자리에 붙습니다 (소재 탭에서 크기·회전).</li><li><b>스튜디오</b>: 카메라·환경·소재 조합을 저장하고, 체크한 것들을 렌더 큐로 한 번에 렌더합니다.</li><li><b>HDRI 편집기·하이라이트 지정</b>: 환경 탭에서 소프트박스 위치를 바꾸거나, 모델을 클릭해 반사광을 그 자리로 보냅니다.</li><li><b>턴테이블</b>: 360° 뷰어(HTML)·WebM 동영상·프레임 이미지로 저장합니다.</li><li><b>K·Rhino 모델 다시 받기</b>: [지오메트리만 업데이트]를 고르면 여기서 입힌 소재·라벨·카메라가 유지됩니다.</li></ul>
-  <h3>품질 팁</h3><ul><li>곡면 반사가 각지면 <b>장면 ▸ 메시 품질</b>을 [높음]·[최고]로 올리세요.</li><li>유리·투명 소재가 많으면 <b>조명 ▸ 보석</b> 프리셋을 쓰세요.</li><li>뷰포트가 느리면 툴바의 <b>성능 모드</b>나 <b>조명 ▸ 뷰포트 해상도</b>를 낮추세요. 최종 렌더 품질은 그대로입니다.</li></ul>
+  <h3>품질 팁</h3><ul><li>곡면 반사가 각지면 <b>장면 ▸ 메시 품질</b>을 [높음]·[최고]로 올리세요.</li><li>유리·투명 소재가 많으면 <b>조명 ▸ 보석</b> 프리셋을 쓰세요.</li><li><b>AI 노이즈 제거</b>(이미지 탭·툴바)는 Intel OIDN을 WebGPU로 돌려 적은 샘플로도 깨끗한 이미지를 만듭니다. Chrome·Edge 최신 버전이 필요하고, 안 되면 자동으로 기본 필터로 바뀝니다.</li><li>뷰포트가 느리면 툴바의 <b>성능 모드</b>나 <b>조명 ▸ 뷰포트 해상도</b>를 낮추세요. 최종 렌더 품질은 그대로입니다.</li></ul>
   <p class="note">작업은 이 브라우저에 자동 저장되어 다음에 열 때 복원됩니다. 다른 곳으로 옮길 때는 [프로젝트 저장](.kshot.json)을 쓰세요.</p></div>`, [['닫기', closeModal, 'pri']]);
 }
 
@@ -2328,7 +2430,7 @@ const CMD = {
   import: () => $('fileIn').click(), rhino: () => importFromRhino(), demo: () => demoModel(), openproj: () => $('projIn').click(), saveproj: () => saveProjectFile(),
   newproj: () => { if (ST.parts.length && !confirm('현재 모델을 닫고 새로 시작할까요? (자동 저장된 작업도 비워집니다)')) return; clearModel(); ST.model = null; ST.box = null; rebuildGround(); markScene(); $('docname').textContent = '모델 없음'; $('welcome').style.display = 'flex'; renderProj(); saveNow(); },
   shot: () => screenshot(), render: () => openRenderDialog(), gallery: () => showGallery(), undo: () => undo(), redo: () => redo(),
-  pause: () => { ST.paused = !ST.paused; syncToolbar(); }, perf: () => setMode(ST.mode === 'pt' ? 'raster' : 'pt'), denoise: () => { ST.img.denoise = !ST.img.denoise; syncToolbar(); if (ST.ptab === 'img') renderProj(); },
+  pause: () => { ST.paused = !ST.paused; syncToolbar(); }, perf: () => setMode(ST.mode === 'pt' ? 'raster' : 'pt'), denoise: () => { ST.img.denoiseMode = ST.img.denoiseMode === 'off' ? (navigator.gpu && !AI.failed ? 'ai' : 'basic') : 'off'; aiInvalidate(); syncToolbar(); scheduleSave(); if (ST.ptab === 'img') renderProj(); },
   fit: () => fitCamera(false), focuspick: () => setTool(ST.tool === 'focus' ? null : 'focus'), camlock: () => { ST.cam.locked = !ST.cam.locked; controls.enabled = !ST.cam.locked; syncToolbar(); if (ST.ptab === 'cam') renderProj(); },
   togglelib: () => showLib($('main').classList.contains('nolib')), toggleproj: () => showProj($('main').classList.contains('noproj')),
   help: () => showHelp(), hidesel: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); }, showall: () => setVisible(ST.parts, true), isolate: () => isolateSel(),
@@ -2344,7 +2446,7 @@ const MENUS = {
   edit: () => [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['소재 복사', 'copymat', 'Ctrl+C / Shift+클릭'], ['소재 붙여넣기 (연결)', 'pastemat', 'Ctrl+V / Shift+우클릭'], ['라벨 추가…', 'label'], '-', ['이동 도구', 'move', 'T', ST.moveTool], ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
   env: () => [['하이라이트 지정', 'highlight'], '-', ...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['온라인 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'ph:studio'; showLib(true); renderLib(); }]],
   cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
-  render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거', 'denoise', '', ST.img.denoise]],
+  render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거 켜기·끄기', 'denoise', '', ST.img.denoiseMode !== 'off']],
   view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['구도 가이드 바꾸기', 'guides', 'G'], ['스크린샷', 'shot', 'P']],
   help: [['사용법 · 단축키', 'help'], ['K·Rhino 열기', 'rhinoopen']],
 };
@@ -2413,7 +2515,7 @@ if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').sty
 applyLightSettings(); applyCamProps();
 AS.ready = true; renderLib(); renderProj(); syncToolbar();
 if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
-window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, get pt() { return pt; } };
+window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, aiDenoiseImage, AI, get pt() { return pt; } };
 frame();
 if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); importFromRhino(); }
 </script>
