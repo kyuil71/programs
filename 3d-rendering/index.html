@@ -1,0 +1,1856 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>K·Shot 렌더 스튜디오</title>
+<meta name="description" content="K·Rhino에서 저장한 모델을 불러와 KeyShot처럼 소재를 끌어다 놓고 실시간 패스 트레이싱으로 렌더링하는 브라우저 렌더러">
+<style>
+:root{--bg:#1d1d1f;--p1:#2a2a2c;--p2:#323235;--p3:#3b3b3f;--bd:#18181a;--bd2:#444448;--tx:#e6e6e8;--tx2:#a2a2a8;--tx3:#75757c;--ac:#ff8a1e;--ac2:#ffb066;--acbg:#ff8a1e26;--ok:#4cc27a;--hov:#ffffff10;--r:6px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--tx);font:12.5px/1.35 "Pretendard","Segoe UI","Malgun Gothic",system-ui,sans-serif;user-select:none}
+button,input,select,textarea{font:inherit;color:inherit}
+input[type=number],input[type=text],select{background:#1e1e20;border:1px solid var(--bd2);border-radius:4px;padding:3px 6px;min-width:0}
+input[type=number]{width:72px}
+select{padding:3px 4px}
+input:focus,select:focus{outline:1px solid var(--ac);border-color:var(--ac)}
+input[type=range]{-webkit-appearance:none;appearance:none;height:18px;background:transparent;flex:1;min-width:60px}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--ac) var(--p,50%),#4a4a50 var(--p,50%))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:13px;height:13px;border-radius:50%;background:#eee;margin-top:-4.5px;border:2px solid #222}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#4a4a50}input[type=range]::-moz-range-progress{height:4px;background:var(--ac)}
+input[type=range]::-moz-range-thumb{width:11px;height:11px;border-radius:50%;background:#eee;border:2px solid #222}
+input[type=color]{width:34px;height:24px;padding:1px;border:1px solid var(--bd2);border-radius:4px;background:#1e1e20;cursor:pointer}
+input[type=checkbox]{accent-color:var(--ac)}
+::-webkit-scrollbar{width:9px;height:9px}::-webkit-scrollbar-thumb{background:#4a4a4f;border-radius:5px;border:2px solid var(--p1)}::-webkit-scrollbar-track{background:transparent}
+.ic{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;flex:none}
+#app{display:grid;grid-template-rows:28px 40px 1fr 66px 22px;height:100vh}
+/* menu bar */
+#menubar{display:flex;align-items:center;background:#18181a;border-bottom:1px solid #000;padding:0 6px;gap:2px}
+#menubar .logo{font-weight:800;letter-spacing:.3px;padding:0 10px 0 4px;color:#fff;display:flex;align-items:center;gap:6px}
+#menubar .logo b{color:var(--ac)}
+#menubar .mi{padding:4px 10px;border-radius:4px;cursor:default;color:#d0d0d4}#menubar .mi:hover,#menubar .mi.on{background:var(--p3)}
+#menubar .doc{margin-left:auto;color:var(--tx2);padding-right:8px;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#menu{display:none;position:fixed;z-index:200;min-width:250px;background:#2e2e31;border:1px solid #111;border-radius:6px;box-shadow:0 10px 30px #000a;padding:4px}
+#menu .it{display:flex;align-items:center;gap:8px;padding:5px 10px;border-radius:4px;cursor:default;white-space:nowrap}#menu .it:hover{background:var(--acbg)}
+#menu .it em{margin-left:auto;padding-left:24px;color:var(--tx3);font-style:normal;font-size:11px}#menu .it.dis{opacity:.4;pointer-events:none}
+#menu .it.chk::before{content:"✓";color:var(--ac);width:12px}#menu .it.unchk::before{content:"";width:12px}
+#menu hr{border:none;border-top:1px solid #444;margin:4px 6px}
+/* tool bar */
+#toolbar{display:flex;align-items:center;gap:2px;padding:0 8px;background:var(--p1);border-bottom:1px solid var(--bd)}
+.tb{display:flex;align-items:center;justify-content:center;gap:5px;height:30px;min-width:30px;padding:0 7px;border:0;border-radius:5px;background:none;color:#d6d6da;cursor:pointer;white-space:nowrap}
+.tb:hover{background:var(--hov)}.tb.on{background:var(--acbg);color:var(--ac2)}.tb:disabled{opacity:.35;cursor:default}
+.sep{width:1px;height:22px;background:var(--bd2);margin:0 5px}
+#tbstat{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--tx2);font-variant-numeric:tabular-nums}
+#tbstat .pill{padding:3px 9px;border-radius:10px;background:#1c1c1e;border:1px solid var(--bd2)}
+#tbstat .pill.pt{color:var(--ac2);border-color:#7a4a1a}
+/* main */
+#main{display:grid;grid-template-columns:var(--lw,300px) 1fr var(--pw,344px);min-height:0}
+#main.nolib{--lw:0px}#main.noproj{--pw:0px}
+#main.nolib #lib,#main.noproj #proj{display:none}
+.panel{background:var(--p1);display:flex;flex-direction:column;min-height:0;min-width:0}
+#lib{border-right:1px solid var(--bd)}#proj{border-left:1px solid var(--bd)}
+.ph{display:flex;align-items:center;justify-content:space-between;padding:8px 10px 6px;font-weight:700;letter-spacing:.2px;color:#f0f0f2}
+.ph .x{border:0;background:none;color:var(--tx3);cursor:pointer;padding:2px 4px;border-radius:4px}.ph .x:hover{color:#fff;background:var(--hov)}
+.tabs{display:flex;gap:1px;padding:0 6px;border-bottom:1px solid var(--bd)}
+.tabs button{flex:1;border:0;background:none;padding:7px 2px 6px;color:var(--tx2);cursor:pointer;border-bottom:2px solid transparent;white-space:nowrap;font-size:12px}
+.tabs button:hover{color:#fff}.tabs button.on{color:var(--ac2);border-bottom-color:var(--ac)}
+.pbody{flex:1;overflow:auto;padding:8px 10px 16px;min-height:0}
+/* library */
+#libtools{display:flex;gap:6px;padding:8px 8px 4px}
+#libsearch{flex:1}
+#libcats{display:flex;flex-wrap:wrap;gap:4px;padding:4px 8px 8px;border-bottom:1px solid var(--bd)}
+.chip{border:1px solid var(--bd2);background:#252527;border-radius:12px;padding:2px 9px;cursor:pointer;color:var(--tx2);font-size:11.5px}
+.chip:hover{color:#fff}.chip.on{background:var(--acbg);border-color:var(--ac);color:var(--ac2)}
+#libgrid{flex:1;overflow:auto;padding:8px;display:grid;grid-template-columns:repeat(auto-fill,minmax(var(--ts,84px),1fr));gap:8px;align-content:start}
+#libgrid.wide{--ts:128px}
+.tile{display:flex;flex-direction:column;align-items:center;gap:4px;padding:4px;border-radius:6px;cursor:grab;border:1px solid transparent}
+.tile:hover{background:var(--hov)}.tile.on{border-color:var(--ac);background:var(--acbg)}
+.tile .th{width:100%;aspect-ratio:1;border-radius:6px;background:#202022 center/cover no-repeat;position:relative;overflow:hidden}
+#libgrid.wide .tile .th{aspect-ratio:2}
+.tile .th.sw{border-radius:50%;width:80%}
+.tile span{font-size:11px;color:var(--tx2);text-align:center;line-height:1.2;max-width:100%;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.tile .badge{position:absolute;right:3px;bottom:3px;font-size:9.5px;background:#000a;color:#fff;border-radius:3px;padding:0 4px}
+#libnote{padding:6px 10px;color:var(--tx3);font-size:11px;border-top:1px solid var(--bd)}
+/* viewport */
+#vpwrap{position:relative;background:#141416;min-width:0;min-height:0;overflow:hidden;display:flex;align-items:center;justify-content:center}
+#vp{display:block;background:#222;box-shadow:0 0 0 1px #000}
+#vpwrap.alpha #vp{background:repeating-conic-gradient(#3a3a3a 0 25%,#2c2c2c 0 50%) 0 0/16px 16px}
+#vpwrap.drop::after{content:"여기에 놓기";position:absolute;inset:10px;border:2px dashed var(--ac);border-radius:10px;display:flex;align-items:center;justify-content:center;color:var(--ac2);font-size:18px;background:#ff8a1e10;pointer-events:none}
+#hud{position:absolute;left:10px;bottom:8px;color:#ddd;font-size:11.5px;text-shadow:0 1px 2px #000;pointer-events:none;font-variant-numeric:tabular-nums}
+#hint{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#000c;color:#fff;padding:6px 14px;border-radius:16px;display:none;pointer-events:none;z-index:5}
+#busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:#0008;z-index:20}
+#busy .bx{background:var(--p2);border:1px solid var(--bd2);border-radius:10px;padding:18px 22px;min-width:300px;box-shadow:0 10px 30px #000a}
+#busy .bar{height:6px;border-radius:3px;background:#1a1a1c;margin-top:10px;overflow:hidden}#busy .bar i{display:block;height:100%;width:0;background:var(--ac);transition:width .2s}
+#welcome{position:absolute;inset:0;display:none;align-items:center;justify-content:center;z-index:4;pointer-events:none}
+#welcome .card{pointer-events:auto;background:#262628ee;border:1px solid var(--bd2);border-radius:14px;padding:26px 28px;max-width:520px;box-shadow:0 20px 60px #000b}
+#welcome h2{margin:0 0 4px;font-size:20px}#welcome h2 b{color:var(--ac)}
+#welcome p{color:var(--tx2);margin:6px 0 16px}
+#welcome .acts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--bd2);background:var(--p3);border-radius:6px;padding:7px 12px;cursor:pointer;color:var(--tx)}
+.btn:hover{border-color:#666;background:#45454a}.btn.pri{background:var(--ac);border-color:var(--ac);color:#1b1206;font-weight:700}.btn.pri:hover{background:var(--ac2)}
+.btn.sm{padding:3px 8px;font-size:11.5px}.btn:disabled{opacity:.4;cursor:default}
+#welcome small{display:block;color:var(--tx3);margin-top:14px;line-height:1.5}
+#ctx{position:fixed;display:none;z-index:150;background:#2e2e31;border:1px solid #111;border-radius:6px;box-shadow:0 10px 30px #000a;padding:4px;min-width:190px}
+#ctx .it{padding:5px 10px;border-radius:4px;cursor:default}#ctx .it:hover{background:var(--acbg)}#ctx hr{border:none;border-top:1px solid #444;margin:4px 6px}
+#ctx .hd{padding:4px 10px 6px;color:var(--tx3);font-size:11px;border-bottom:1px solid #444;margin-bottom:3px}
+/* ribbon */
+#ribbon{display:flex;align-items:center;justify-content:center;gap:4px;background:#202022;border-top:1px solid #000;padding:0 10px}
+.rb{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;width:78px;height:56px;border:0;border-radius:8px;background:none;color:#cfcfd3;cursor:pointer;font-size:11px}
+.rb .ic{width:24px;height:24px;stroke-width:1.4}
+.rb:hover{background:var(--hov);color:#fff}.rb.on{color:var(--ac2)}
+.rb.big{color:#1b1206;background:var(--ac);width:86px}.rb.big:hover{background:var(--ac2)}
+.rsep{width:1px;height:38px;background:#3a3a3e;margin:0 8px}
+#status{display:flex;align-items:center;gap:12px;padding:0 10px;background:#161618;border-top:1px solid #000;color:var(--tx2);font-size:11.5px;white-space:nowrap;overflow:hidden}
+#status #msg{overflow:hidden;text-overflow:ellipsis}#status .r{margin-left:auto;color:var(--tx3)}
+/* project panel controls */
+.sec{margin:4px 0 12px}
+.sec>h4{margin:6px 0 8px;font-size:11.5px;color:var(--tx2);font-weight:700;letter-spacing:.3px;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+.sec>h4::after{content:"";flex:1;height:1px;background:var(--bd2)}
+.row{display:flex;align-items:center;gap:8px;margin:5px 0;min-height:26px}
+.row>label:first-child{width:92px;flex:none;color:var(--tx2)}
+.row .val{width:56px;flex:none;text-align:right}
+.row input[type=number].val{width:62px}
+.row .grow{flex:1;min-width:0}
+.btns{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.seg{display:flex;border:1px solid var(--bd2);border-radius:5px;overflow:hidden;flex:1}
+.seg button{flex:1;border:0;background:#222225;padding:4px 4px;cursor:pointer;color:var(--tx2);font-size:11.5px;white-space:nowrap}
+.seg button+button{border-left:1px solid var(--bd2)}.seg button.on{background:var(--acbg);color:var(--ac2)}
+.note{color:var(--tx3);font-size:11px;line-height:1.45;margin:4px 0}
+/* scene tree */
+.tree{border:1px solid var(--bd);border-radius:6px;background:#232325;max-height:46vh;overflow:auto}
+.tg{padding:5px 8px;color:var(--tx2);font-weight:700;font-size:11.5px;background:#28282b;border-bottom:1px solid var(--bd);display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:1}
+.tn{display:flex;align-items:center;gap:7px;padding:3px 8px 3px 16px;cursor:default;border-bottom:1px solid #ffffff06}
+.tn:hover{background:var(--hov)}.tn.on{background:var(--acbg)}
+.tn .eye{border:0;background:none;color:var(--tx2);cursor:pointer;padding:0;display:flex}.tn .eye.off{color:#55555b}
+.tn .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tn.hid .nm{color:var(--tx3);text-decoration:line-through}
+.sw{width:16px;height:16px;border-radius:50%;flex:none;border:1px solid #0006;background:var(--c,#888)}
+/* material panel */
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(58px,1fr));gap:6px;margin-bottom:10px}
+.mcell{display:flex;flex-direction:column;align-items:center;gap:2px;padding:3px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+.mcell:hover{background:var(--hov)}.mcell.on{border-color:var(--ac);background:var(--acbg)}
+.mcell .th{width:46px;height:46px;border-radius:50%;background:#202022 center/cover}
+.mcell span{font-size:10.5px;color:var(--tx2);max-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mhead{display:flex;gap:10px;align-items:center;margin:4px 0 8px}
+.mhead .th{width:72px;height:72px;border-radius:8px;background:#202022 center/cover;flex:none}
+.mhead .grow{display:flex;flex-direction:column;gap:6px}
+.empty{color:var(--tx3);text-align:center;padding:28px 10px;line-height:1.6}
+/* modal */
+#modal{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:#000a;z-index:300}
+#modal .dlg{background:var(--p2);border:1px solid #111;border-radius:12px;box-shadow:0 20px 60px #000c;min-width:420px;max-width:min(920px,94vw);max-height:92vh;display:flex;flex-direction:column}
+#modal .dh{padding:12px 16px;font-weight:700;font-size:14px;border-bottom:1px solid var(--bd);display:flex;align-items:center}
+#modal .dh .x{margin-left:auto;border:0;background:none;color:var(--tx2);cursor:pointer;font-size:18px}
+#modal .db{padding:14px 16px;overflow:auto}
+#modal .df{padding:10px 16px;border-top:1px solid var(--bd);display:flex;gap:8px;justify-content:flex-end;align-items:center}
+#modal .df .l{margin-right:auto;color:var(--tx2)}
+.rprev{background:repeating-conic-gradient(#3a3a3a 0 25%,#2c2c2c 0 50%) 0 0/16px 16px;border-radius:6px;display:flex;align-items:center;justify-content:center;min-height:200px;max-height:62vh;overflow:hidden}
+.rprev canvas,.rprev img{max-width:100%;max-height:62vh;display:block}
+.pbar{height:6px;border-radius:3px;background:#1a1a1c;overflow:hidden;margin:10px 0 4px}.pbar i{display:block;height:100%;width:0;background:var(--ac)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:8px}
+.gal .g{border-radius:6px;overflow:hidden;background:#202022;cursor:pointer;border:1px solid var(--bd2)}.gal .g img{width:100%;display:block}.gal .g span{display:block;font-size:10.5px;color:var(--tx2);padding:2px 5px}
+kbd{background:#1c1c1e;border:1px solid var(--bd2);border-bottom-width:2px;border-radius:4px;padding:0 5px;font:11px ui-monospace,monospace;color:#ddd}
+.help td{padding:3px 10px 3px 0;vertical-align:top}.help h3{margin:14px 0 6px;font-size:13px;color:var(--ac2)}.help p,.help li{color:var(--tx2);line-height:1.6}
+#toast{position:fixed;left:50%;bottom:100px;transform:translateX(-50%);background:#000d;color:#fff;padding:8px 16px;border-radius:18px;display:none;z-index:400;max-width:70vw;text-align:center}
+</style>
+<script type="importmap">{"imports":{
+"three":"https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+"three/addons/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+"three/examples/jsm/":"https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+"three-mesh-bvh":"https://cdn.jsdelivr.net/npm/three-mesh-bvh@0.9.18/build/index.module.js",
+"three-gpu-pathtracer":"https://cdn.jsdelivr.net/npm/three-gpu-pathtracer@0.0.28/build/index.module.js"
+}}</script>
+</head>
+<body>
+<div id="app">
+  <header id="menubar">
+    <div class="logo"><svg class="ic" viewBox="0 0 24 24" style="color:var(--ac)"><circle cx="12" cy="12" r="8"/><path d="M8 9a5 5 0 0 1 6-2.5"/></svg>K<b>·</b>Shot</div>
+    <div class="mi" data-menu="file">파일</div><div class="mi" data-menu="edit">편집</div><div class="mi" data-menu="env">환경</div><div class="mi" data-menu="cam">카메라</div><div class="mi" data-menu="render">렌더</div><div class="mi" data-menu="view">보기</div><div class="mi" data-menu="help">도움말</div>
+    <div class="doc" id="docname">모델 없음</div>
+  </header>
+  <div id="toolbar">
+    <button class="tb" data-cmd="import" title="모델 가져오기 (Ctrl+I)"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>가져오기</button>
+    <button class="tb" data-cmd="rhino" title="K·Rhino에서 자동 저장된 최근 작업을 불러옵니다"><svg class="ic" viewBox="0 0 24 24"><path d="M4 17 12 4l8 13z"/><path d="M8 13h8"/></svg>K·Rhino 최근 작업</button>
+    <div class="sep"></div>
+    <button class="tb" data-cmd="undo" title="실행 취소 (Ctrl+Z)"><svg class="ic" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button class="tb" data-cmd="redo" title="다시 실행 (Ctrl+Y)"><svg class="ic" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <div class="sep"></div>
+    <button class="tb" data-cmd="pause" id="tb-pause" title="실시간 렌더 일시정지"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></svg></button>
+    <button class="tb" data-cmd="perf" id="tb-perf" title="성능 모드 — 패스 트레이싱 대신 빠른 미리보기"><svg class="ic" viewBox="0 0 24 24"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg>성능 모드</button>
+    <button class="tb" data-cmd="denoise" id="tb-dn" title="뷰포트 노이즈 제거"><svg class="ic" viewBox="0 0 24 24"><path d="M4 12c3-6 5 6 8 0s5 6 8 0"/></svg>노이즈 제거</button>
+    <div class="sep"></div>
+    <button class="tb" data-cmd="fit" title="모델에 맞추기 (F)"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg></button>
+    <button class="tb" data-cmd="focuspick" id="tb-focus" title="초점 선택 — 클릭한 지점에 초점(피사계 심도)"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+    <button class="tb" data-cmd="camlock" id="tb-lock" title="카메라 잠금"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></button>
+    <div id="tbstat"><span id="st-mode" class="pill pt">패스 트레이싱</span><span id="st-samp" class="pill">샘플 0</span></div>
+  </div>
+  <main id="main">
+    <aside id="lib" class="panel">
+      <div class="ph">라이브러리<button class="x" data-cmd="togglelib" title="닫기 (M)">✕</button></div>
+      <div class="tabs" id="libtabs"><button data-t="mat" class="on">소재</button><button data-t="color">색상</button><button data-t="env">환경</button><button data-t="mine">내 소재</button></div>
+      <div id="libtools"><input id="libsearch" type="text" placeholder="검색…"></div>
+      <div id="libcats"></div>
+      <div id="libgrid"></div>
+      <div id="libnote">소재·색상·환경을 뷰포트의 부품 위로 끌어다 놓으세요. <b>Shift</b>를 누른 채 놓으면 같은 소재를 쓰는 부품 전체에 적용됩니다.</div>
+    </aside>
+    <section id="vpwrap">
+      <canvas id="vp" tabindex="0"></canvas>
+      <div id="hud"></div><div id="hint"></div>
+      <div id="welcome"><div class="card">
+        <h2>K<b>·</b>Shot 렌더 스튜디오</h2>
+        <p>K·Rhino에서 저장한 모델을 불러와 소재를 끌어다 놓고, 실시간 패스 트레이싱으로 렌더링합니다.</p>
+        <div class="acts">
+          <button class="btn pri" data-cmd="import">모델 파일 불러오기</button>
+          <button class="btn" data-cmd="rhino">K·Rhino 최근 작업 불러오기</button>
+          <button class="btn" data-cmd="demo">데모 모델로 시작</button>
+          <button class="btn" data-cmd="openproj">프로젝트 열기 (.kshot.json)</button>
+        </div>
+        <small>지원 형식: K·Rhino 문서(.k3d.json) · STEP · OBJ · STL · Rhino 3DM · glTF/GLB<br>파일을 이 창에 끌어다 놓아도 됩니다.</small>
+      </div></div>
+      <div id="busy"><div class="bx"><div id="busytxt">불러오는 중…</div><div class="bar"><i id="busybar"></i></div></div></div>
+    </section>
+    <aside id="proj" class="panel">
+      <div class="ph">프로젝트<button class="x" data-cmd="toggleproj" title="닫기 (Space)">✕</button></div>
+      <div class="tabs" id="ptabs"><button data-t="scene" class="on">장면</button><button data-t="mat">소재</button><button data-t="env">환경</button><button data-t="light">조명</button><button data-t="cam">카메라</button><button data-t="img">이미지</button></div>
+      <div class="pbody" id="pbody"></div>
+    </aside>
+  </main>
+  <footer id="ribbon">
+    <button class="rb" data-cmd="import"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 19h16"/></svg>가져오기</button>
+    <button class="rb" data-cmd="togglelib" id="rb-lib"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="4" width="7" height="16" rx="1"/><path d="M14 4h7M14 9h7M14 14h7M14 19h7"/></svg>라이브러리</button>
+    <button class="rb" data-cmd="toggleproj" id="rb-proj"><svg class="ic" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2.5"/></svg>프로젝트</button>
+    <div class="rsep"></div>
+    <button class="rb" data-cmd="saveproj"><svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>프로젝트 저장</button>
+    <button class="rb" data-cmd="shot"><svg class="ic" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>스크린샷</button>
+    <button class="rb" data-cmd="gallery"><svg class="ic" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1.5"/></svg>렌더 결과</button>
+    <div class="rsep"></div>
+    <button class="rb big" data-cmd="render"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M10 8.5v7l6-3.5z"/></svg>렌더</button>
+  </footer>
+  <div id="status"><span id="msg">준비</span><span class="r" id="st-r"></span></div>
+</div>
+<div id="menu"></div>
+<div id="ctx"></div>
+<div id="modal"><div class="dlg"><div class="dh"><span id="mtitle"></span><button class="x" id="mclose">✕</button></div><div class="db" id="mbody"></div><div class="df" id="mfoot"></div></div></div>
+<div id="toast"></div>
+<input type="file" id="fileIn" hidden accept=".json,.k3d,.obj,.stl,.glb,.gltf,.step,.stp,.3dm">
+<input type="file" id="projIn" hidden accept=".json">
+<input type="file" id="hdrIn" hidden accept=".hdr,.exr,.jpg,.jpeg,.png,.webp">
+<input type="file" id="texIn" hidden accept="image/*">
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { EXRLoader } from 'three/addons/loaders/EXRLoader.js';
+import { Rhino3dmLoader } from 'three/addons/loaders/3DMLoader.js';
+import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+
+/* =========================================================
+   K·Shot — KeyShot-style render studio for K·Rhino models
+   ========================================================= */
+let PT = null;
+try { PT = await import('three-gpu-pathtracer'); } catch (e) { console.warn('path tracer unavailable', e); }
+
+const $ = id => document.getElementById(id);
+const DEG = Math.PI / 180;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const raf = () => new Promise(r => requestAnimationFrame(r));
+function status(t) { $('msg').textContent = t; }
+let _toastT = 0; function toast(t, ms = 2600) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(_toastT); _toastT = setTimeout(() => e.style.display = 'none', ms); status(t); }
+function busy(on, txt = '', pct = null) { $('busy').style.display = on ? 'flex' : 'none'; if (txt) $('busytxt').textContent = txt; $('busybar').style.width = pct == null ? '0' : pct + '%'; }
+
+/* ---------- state ---------- */
+const ST = {
+  parts: [], mats: {}, nextMat: 1, nextPart: 1, sel: null, model: null,
+  env: { kind: 'studio', id: 'startup', name: '스타트업 스튜디오', intensity: 1, rotation: 0, bg: 'gradient', bgColor: '#c9cbcf', bgTop: '#e4e5e8', bgBottom: '#a9abb0', blur: 0, ground: 'contact', shadowOpacity: .7, shadowSoft: .45, floorColor: '#d6d7da', floorRough: .35, floorFade: .6 },
+  light: { preset: 'product', bounces: 8, transBounces: 12, filterGlossy: .25, maxSamples: 2048, res: 1, key: { on: false, int: 8, color: '#ffffff' }, fill: { on: false, int: 3, color: '#dfe8ff' }, rim: { on: false, int: 10, color: '#ffffff' } },
+  cam: { focal: 50, dof: false, fStop: 4, focus: 300, blades: 6, locked: false, saved: [], cur: -1 },
+  img: { w: 1920, h: 1080, lockAspect: true, fit: true, tone: 'agx', ev: 0, denoise: true },
+  mode: PT ? 'pt' : 'raster', paused: false, tool: null, up: 'Z', unit: 'mm', quality: 'high',
+  undo: [], redo: [], renders: [], dirty: false,
+};
+const UNIT = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+
+/* ---------- renderer / scene ---------- */
+const canvas = $('vp');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.AgXToneMapping;
+RectAreaLightUniformsLib.init();
+const scene = new THREE.Scene();
+const modelRoot = new THREE.Group(); modelRoot.name = 'model'; scene.add(modelRoot);
+const orient = new THREE.Group(); modelRoot.add(orient);
+const groundG = new THREE.Group(); scene.add(groundG);
+const auxG = new THREE.Group(); scene.add(auxG);
+const overlay = new THREE.Scene();
+const camera = PT ? new PT.PhysicalCamera(30, 1, 1, 1e6) : new THREE.PerspectiveCamera(30, 1, 1, 1e6);
+camera.position.set(400, 250, 500);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = false; controls.zoomToCursor = true; controls.screenSpacePanning = true;
+controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+let pt = null;
+if (PT) {
+  try {
+    pt = new PT.WebGLPathTracer(renderer);
+    pt.tiles.set(1, 1); pt.dynamicLowRes = true; pt.lowResScale = .3; pt.minSamples = 2; pt.renderDelay = 40; pt.fadeDuration = 220;
+    pt.textureSize.set(1024, 1024); pt.renderScale = 1;
+  } catch (e) { console.warn(e); pt = null; ST.mode = 'raster'; }
+}
+let denoiseMat = null;
+if (PT && pt) {
+  denoiseMat = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: renderer.getContextAttributes().premultipliedAlpha });
+  pt.renderToCanvasCallback = (target, r, quad) => {
+    const auto = r.autoClear; r.autoClear = false;
+    if (ST.img.denoise && pt.samples > 1 && quad.material.opacity >= 1) { denoiseMat.map = target.texture; const m = quad.material; quad.material = denoiseMat; quad.render(r); quad.material = m; }
+    else quad.render(r);
+    r.autoClear = auto;
+  };
+}
+const RT = { t0: performance.now(), samples: 0, need: true, sceneDirty: true, matDirty: false, envDirty: true, lightDirty: false, camDirty: false };
+function resetTimer() { RT.t0 = performance.now(); }
+function markScene() { RT.sceneDirty = true; resetTimer(); }
+function markMats() { RT.matDirty = true; resetTimer(); }
+function markEnv() { RT.envDirty = true; resetTimer(); }
+function markLights() { RT.lightDirty = true; resetTimer(); }
+function markCam() { RT.camDirty = true; resetTimer(); }
+
+/* =========================================================
+   MATERIAL LIBRARY (same preset names as K·Rhino, so .k3d.json materials map 1:1)
+   ========================================================= */
+const MAT_LIB = [
+  ['플라스틱', [
+    ['ABS Gloss', { color: '#f2f2f2', roughness: .12, clearcoat: .5, clearcoatRoughness: .08 }],
+    ['ABS Matte', { color: '#e6e6e6', roughness: .62 }],
+    ['ABS Satin Black', { color: '#1b1c1e', roughness: .38, clearcoat: .15 }],
+    ['PC Clear', { color: '#ffffff', roughness: .02, transmission: 1, ior: 1.58, thickness: 2 }],
+    ['PC Frosted', { color: '#f4f8fb', roughness: .4, transmission: 1, ior: 1.58, thickness: 2 }],
+    ['PP Textured (VDI 33)', { color: '#d4d4d4', roughness: .78, pattern: 'sandblast', patScale: 2, patDepth: .45 }],
+    ['Nylon PA12 (SLS)', { color: '#dedcd4', roughness: .9, pattern: 'sandblast', patScale: 1.2, patDepth: .7 }],
+    ['Translucent Acrylic', { color: '#ff6a3d', roughness: .05, transmission: .85, ior: 1.49, thickness: 3 }],
+    ['Piano Black', { color: '#0b0b0c', roughness: .04, clearcoat: 1, clearcoatRoughness: .02 }],
+  ]],
+  ['고무 · 소프트', [
+    ['Soft-touch', { color: '#3a3d42', roughness: .95, sheen: .6, sheenRoughness: .8 }],
+    ['TPU Matte', { color: '#2b2f36', roughness: .82 }],
+    ['Silicone', { color: '#e9e4dc', roughness: .55, sheen: .3, transmission: .2, thickness: 4 }],
+    ['Grip Rubber (Dimples)', { color: '#2e3136', roughness: .85, pattern: 'dimples', patScale: 3, patDepth: .9 }],
+  ]],
+  ['금속', [
+    ['Anodized Aluminum', { color: '#c9ccd1', metalness: 1, roughness: .32 }],
+    ['Bead-blasted Aluminum', { color: '#bfc2c6', metalness: 1, roughness: .55, pattern: 'sandblast', patScale: .6, patDepth: .15 }],
+    ['Brushed Stainless', { color: '#c8c9cb', metalness: 1, roughness: .34, anisotropy: .9, pattern: 'brushed', patScale: 6, patDepth: .2 }],
+    ['Hairline Aluminum', { color: '#d3d5d8', metalness: 1, roughness: .28, anisotropy: 1, pattern: 'hairline', patScale: 4, patDepth: .12 }],
+    ['Polished Chrome', { color: '#eef0f2', metalness: 1, roughness: .03 }],
+    ['Gold', { color: '#e5b85c', metalness: 1, roughness: .15 }],
+    ['Rose Gold', { color: '#e7a98f', metalness: 1, roughness: .2 }],
+    ['Brass', { color: '#d4b264', metalness: 1, roughness: .25 }],
+    ['Copper', { color: '#d08a5c', metalness: 1, roughness: .22 }],
+    ['Titanium', { color: '#a7a49e', metalness: 1, roughness: .38 }],
+    ['Gunmetal PVD', { color: '#4a4d52', metalness: 1, roughness: .3 }],
+    ['Anodized Blue', { color: '#3e6fb5', metalness: 1, roughness: .3 }],
+    ['Knurled Steel', { color: '#b9bbbe', metalness: 1, roughness: .3, pattern: 'knurl', patScale: 2.5, patDepth: 1 }],
+    ['Diamond Plate', { color: '#c5c7c9', metalness: 1, roughness: .35, pattern: 'diamondplate', patScale: 12, patDepth: 1 }],
+    ['Perforated Metal', { color: '#a9acb0', metalness: 1, roughness: .4, pattern: 'perforation', patScale: 4, patDepth: 1, patColor: '#111111' }],
+  ]],
+  ['유리 · 투명', [
+    ['Clear Glass', { color: '#ffffff', roughness: 0, transmission: 1, ior: 1.5, thickness: 3 }],
+    ['Frosted Glass', { color: '#f1f6f8', roughness: .35, transmission: 1, ior: 1.5, thickness: 3 }],
+    ['Smoked Glass', { color: '#7d8288', roughness: .02, transmission: .92, ior: 1.5, thickness: 3 }],
+    ['Amber Glass', { color: '#d68a2e', roughness: .02, transmission: .9, ior: 1.5, thickness: 3 }],
+    ['Ribbed Glass', { color: '#f4f8fa', roughness: .04, transmission: 1, ior: 1.5, thickness: 3, pattern: 'ribs', patScale: 3, patDepth: 1 }],
+    ['Water', { color: '#eaf6ff', roughness: 0, transmission: 1, ior: 1.33, thickness: 5 }],
+    ['Diamond', { color: '#ffffff', roughness: 0, transmission: 1, ior: 2.42, thickness: 3 }],
+  ]],
+  ['세라믹 · 석재', [
+    ['Glazed Ceramic', { color: '#f2efe6', roughness: .08, clearcoat: 1, clearcoatRoughness: .05 }],
+    ['Matte Ceramic', { color: '#e9e5dc', roughness: .7 }],
+    ['Marble Carrara', { color: '#f1f0ec', roughness: .12, clearcoat: .6, pattern: 'marble', patColor: '#8d8f94', patScale: 60, patDepth: .05 }],
+    ['Black Marble', { color: '#1c1c1e', roughness: .1, clearcoat: .7, pattern: 'marble', patColor: '#e8e4dc', patScale: 60, patDepth: .05 }],
+    ['Concrete', { color: '#a7a49d', roughness: .9, pattern: 'concrete', patColor: '#6d6b66', patScale: 40, patDepth: .6 }],
+    ['Terrazzo', { color: '#ece7de', roughness: .3, pattern: 'terrazzo', patScale: 30, patDepth: .1 }],
+  ]],
+  ['목재', [
+    ['Oak', { color: '#c49a63', roughness: .55, pattern: 'wood', patColor: '#8a6034', patScale: 40, patDepth: .25 }],
+    ['Walnut', { color: '#6b4528', roughness: .45, clearcoat: .3, pattern: 'wood', patColor: '#3b2414', patScale: 40, patDepth: .2 }],
+    ['Maple', { color: '#e3c99f', roughness: .45, pattern: 'wood', patColor: '#c19a68', patScale: 50, patDepth: .15 }],
+    ['Bamboo', { color: '#d8bd84', roughness: .5, pattern: 'stripes', patColor: '#b99659', patScale: 8, patDepth: .3 }],
+  ]],
+  ['패브릭 · 가죽', [
+    ['Knit Fabric', { color: '#7d8a99', roughness: 1, sheen: 1, sheenRoughness: .6, pattern: 'knit', patScale: 4, patDepth: 1, patColor: '#4f5b69' }],
+    ['Woven Fabric', { color: '#c9c1b2', roughness: 1, sheen: .8, sheenRoughness: .5, pattern: 'weave', patScale: 3, patDepth: 1, patColor: '#9c9384' }],
+    ['Felt', { color: '#8c8f93', roughness: 1, sheen: 1, sheenRoughness: .9, pattern: 'sandblast', patScale: 3, patDepth: .5 }],
+    ['Leather', { color: '#6e3f24', roughness: .55, clearcoat: .15, pattern: 'leather', patScale: 6, patDepth: .9, patColor: '#4a2914' }],
+    ['Suede', { color: '#9a7a5a', roughness: 1, sheen: .8, sheenRoughness: 1, pattern: 'sandblast', patScale: 1, patDepth: .3 }],
+  ]],
+  ['페인트 · 코팅', [
+    ['Satin Paint', { color: '#2f6fd6', metalness: .2, roughness: .33, clearcoat: .35 }],
+    ['Car Paint Metallic', { color: '#b01e2a', metalness: .6, roughness: .35, clearcoat: 1, clearcoatRoughness: .03, pattern: 'flake', patScale: .8, patDepth: .1 }],
+    ['Pearl White', { color: '#f4f1ea', roughness: .25, clearcoat: 1, iridescence: .6 }],
+    ['Powder Coat', { color: '#1f1f22', roughness: .6, pattern: 'sandblast', patScale: .5, patDepth: .25 }],
+    ['Soft Matte Paint', { color: '#e8d9c6', roughness: .85 }],
+  ]],
+  ['특수', [
+    ['Carbon Fiber', { color: '#1a1b1d', roughness: .25, clearcoat: 1, clearcoatRoughness: .05, pattern: 'carbon', patScale: 8, patDepth: .3, patColor: '#3a3c40' }],
+    ['Mirror', { color: '#ffffff', metalness: 1, roughness: 0 }],
+    ['Holographic', { color: '#d8d8e0', metalness: 1, roughness: .15, iridescence: 1, iridescenceIOR: 1.8 }],
+    ['LED Emissive', { color: '#ffffff', roughness: .3, emissive: '#ffffff', emissiveIntensity: 3 }],
+    ['LED Warm', { color: '#ffd9a8', roughness: .3, emissive: '#ffbf73', emissiveIntensity: 4 }],
+    ['Honeycomb Panel', { color: '#c9b37a', metalness: .6, roughness: .4, pattern: 'honeycomb', patScale: 8, patDepth: .9, patColor: '#6a5a30' }],
+  ]],
+];
+const MATS = Object.fromEntries(MAT_LIB.flatMap(([, l]) => l));
+MATS['Default'] = { roughness: .45 };
+Object.assign(MATS, { 'Plastic Gloss': MATS['ABS Gloss'], 'Plastic Matte': MATS['ABS Matte'], 'Soft-touch Rubber': MATS['Soft-touch'], 'Brushed Metal': MATS['Brushed Stainless'], 'Ceramic Glaze': MATS['Glazed Ceramic'] });
+const KO_NAME = { 'ABS Gloss': 'ABS 유광', 'ABS Matte': 'ABS 무광', 'ABS Satin Black': 'ABS 새틴 블랙', 'PC Clear': 'PC 투명', 'PC Frosted': 'PC 반투명(프로스트)', 'PP Textured (VDI 33)': 'PP 텍스처 (VDI 33)', 'Nylon PA12 (SLS)': '나일론 PA12 (SLS)', 'Translucent Acrylic': '반투명 아크릴', 'Piano Black': '피아노 블랙',
+  'Soft-touch': '소프트 터치', 'TPU Matte': 'TPU 무광', 'Silicone': '실리콘', 'Grip Rubber (Dimples)': '그립 고무 (딤플)', 'Anodized Aluminum': '아노다이징 알루미늄', 'Bead-blasted Aluminum': '비드 블라스트 알루미늄', 'Brushed Stainless': '브러시드 스테인리스', 'Hairline Aluminum': '헤어라인 알루미늄', 'Polished Chrome': '폴리시드 크롬', 'Gold': '골드', 'Rose Gold': '로즈 골드', 'Brass': '황동', 'Copper': '구리', 'Titanium': '티타늄', 'Gunmetal PVD': '건메탈 PVD', 'Anodized Blue': '아노다이징 블루', 'Knurled Steel': '널링 스틸', 'Diamond Plate': '다이아몬드 플레이트', 'Perforated Metal': '타공 금속',
+  'Clear Glass': '투명 유리', 'Frosted Glass': '프로스트 유리', 'Smoked Glass': '스모크 유리', 'Amber Glass': '앰버 유리', 'Ribbed Glass': '리브 유리', 'Water': '물', 'Diamond': '다이아몬드', 'Glazed Ceramic': '유광 세라믹', 'Matte Ceramic': '무광 세라믹', 'Marble Carrara': '카라라 대리석', 'Black Marble': '블랙 대리석', 'Concrete': '콘크리트', 'Terrazzo': '테라조',
+  'Oak': '오크', 'Walnut': '월넛', 'Maple': '메이플', 'Bamboo': '대나무', 'Knit Fabric': '니트 패브릭', 'Woven Fabric': '직조 패브릭', 'Felt': '펠트', 'Leather': '가죽', 'Suede': '스웨이드', 'Satin Paint': '새틴 페인트', 'Car Paint Metallic': '메탈릭 자동차 도장', 'Pearl White': '펄 화이트', 'Powder Coat': '분체 도장', 'Soft Matte Paint': '소프트 무광 도장', 'Carbon Fiber': '카본 파이버', 'Mirror': '미러', 'Holographic': '홀로그래픽', 'LED Emissive': 'LED 발광', 'LED Warm': 'LED 웜 발광', 'Honeycomb Panel': '허니콤 패널', 'Default': '기본' };
+const PATTERNS = ['none', 'sandblast', 'brushed', 'hairline', 'knurl', 'diamondplate', 'carbon', 'weave', 'knit', 'leather', 'dimples', 'perforation', 'hex', 'honeycomb', 'ribs', 'stripes', 'grid', 'checker', 'scales', 'marble', 'wood', 'concrete', 'terrazzo', 'flake'];
+const PAT_LABEL = { none: '없음', sandblast: '샌드블라스트 / VDI', brushed: '브러시드', hairline: '헤어라인', knurl: '널링', diamondplate: '다이아몬드 플레이트', carbon: '카본 트윌', weave: '평직', knit: '니트', leather: '가죽 엠보', dimples: '딤플', perforation: '타공', hex: '헥스 그리드', honeycomb: '허니콤', ribs: '리브 / 그루브', stripes: '스트라이프', grid: '그리드', checker: '체커', scales: '스케일', marble: '대리석 결', wood: '나뭇결', concrete: '콘크리트', terrazzo: '테라조', flake: '메탈 플레이크' };
+const TYPES = { plastic: '플라스틱', metal: '금속', paint: '페인트', metallicPaint: '메탈릭 페인트', glass: '유리 (솔리드)', translucent: '반투명', cloth: '천 · 벨벳', emissive: '발광 (라이트)', advanced: '고급 (모든 속성)' };
+const TYPE_FIELDS = {
+  plastic: ['color', 'roughness', 'clearcoat', 'specular'],
+  metal: ['color', 'roughness', 'anisotropy'],
+  paint: ['color', 'roughness', 'clearcoat', 'clearcoatRoughness'],
+  metallicPaint: ['color', 'metalness', 'roughness', 'clearcoat', 'clearcoatRoughness'],
+  glass: ['color', 'roughness', 'ior', 'transmission', 'thickness', 'thin'],
+  translucent: ['color', 'roughness', 'transmission', 'ior', 'thickness', 'thin'],
+  cloth: ['color', 'roughness', 'sheen', 'sheenRoughness'],
+  emissive: ['color', 'emissive', 'emissiveIntensity'],
+  advanced: ['color', 'metalness', 'roughness', 'specular', 'clearcoat', 'clearcoatRoughness', 'transmission', 'ior', 'thickness', 'thin', 'sheen', 'sheenRoughness', 'iridescence', 'anisotropy', 'emissive', 'emissiveIntensity', 'opacity'],
+};
+const TYPE_DEF = {
+  plastic: { metalness: 0, transmission: 0, sheen: 0, emissiveIntensity: 0 }, metal: { metalness: 1, transmission: 0, sheen: 0, clearcoat: 0, emissiveIntensity: 0 },
+  paint: { metalness: 0, transmission: 0, clearcoat: .8, emissiveIntensity: 0 }, metallicPaint: { metalness: .6, transmission: 0, clearcoat: 1, clearcoatRoughness: .03, emissiveIntensity: 0 },
+  glass: { metalness: 0, transmission: 1, roughness: 0, ior: 1.5, emissiveIntensity: 0 }, translucent: { metalness: 0, transmission: .6, roughness: .45, emissiveIntensity: 0 },
+  cloth: { metalness: 0, transmission: 0, roughness: 1, sheen: 1, sheenRoughness: .6, emissiveIntensity: 0 }, emissive: { emissiveIntensity: 4 }, advanced: {},
+};
+function baseDef() { return { name: '기본', type: 'plastic', color: '#cfcfcf', metalness: 0, roughness: .45, specular: 1, clearcoat: 0, clearcoatRoughness: .1, transmission: 0, ior: 1.5, thickness: 2, thin: false, sheen: 0, sheenRoughness: .5, iridescence: 0, iridescenceIOR: 1.3, anisotropy: 0, emissive: '#000000', emissiveIntensity: 0, opacity: 1, pattern: 'none', patColor: '', patScale: 10, patRot: 0, patDepth: .5, tex: null }; }
+function inferType(p) {
+  if ((p.emissiveIntensity || 0) > 0 && p.emissive && p.emissive !== '#000000') return 'emissive';
+  if ((p.transmission || 0) >= .85) return 'glass';
+  if ((p.transmission || 0) > 0) return 'translucent';
+  if ((p.metalness || 0) >= .95) return 'metal';
+  if ((p.metalness || 0) > 0 && (p.clearcoat || 0) > 0) return 'metallicPaint';
+  if ((p.sheen || 0) >= .6) return 'cloth';
+  if ((p.iridescence || 0) > 0 || (p.metalness || 0) > 0) return 'advanced';
+  if ((p.clearcoat || 0) >= .3) return 'paint';
+  return 'plastic';
+}
+function presetDef(name, over = {}) {
+  const b = MATS[name] || MATS.Default; const d = { ...baseDef(), ...b, ...over, name: over.name || (KO_NAME[name] || name), preset: name };
+  if (!d.patColor) d.patColor = '#' + new THREE.Color(d.color).multiplyScalar(.55).getHexString();
+  d.type = over.type || inferType(d); return d;
+}
+/* user library ("내 소재") — kept in localStorage */
+function myLib() { try { return JSON.parse(localStorage.getItem('kshot-mymats') || '[]'); } catch (e) { return []; } }
+function saveMyLib(l) { try { localStorage.setItem('kshot-mymats', JSON.stringify(l)); } catch (e) { toast('내 소재를 저장할 수 없습니다 (저장 공간 부족).'); } }
+
+/* ---------- procedural, tileable patterns (from K·Rhino) ---------- */
+const PAT_N = 512;
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function makeNoise(period, seed) { const r = rng(seed), g = new Float32Array(period * period).map(() => r()); return (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy), w = i => ((i % period) + period) % period; const a = g[w(yi) * period + w(xi)], b = g[w(yi) * period + w(xi + 1)], c = g[w(yi + 1) * period + w(xi)], d = g[w(yi + 1) * period + w(xi + 1)]; return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy; }; }
+function fbm(nz, x, y, oct, base) { let v = 0, amp = .5, f = 1, tot = 0; for (let i = 0; i < oct; i++) { v += amp * nz(x * f * base, y * f * base); tot += amp; amp *= .5; f *= 2; } return v / tot; }
+function voronoi(cells, seed) { const r = rng(seed), pts = []; for (let i = 0; i < cells * cells; i++) pts.push([r(), r(), r()]);
+  return (x, y) => { const cx = Math.floor(x * cells), cy = Math.floor(y * cells); let f1 = 9, f2 = 9, id = 0;
+    for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const gx = cx + i, gy = cy + j, wx = ((gx % cells) + cells) % cells, wy = ((gy % cells) + cells) % cells, p = pts[wy * cells + wx]; const dx = (gx + p[0]) / cells - x, dy = (gy + p[1]) / cells - y, d = Math.hypot(dx, dy) * cells; if (d < f1) { f2 = f1; f1 = d; id = p[2]; } else if (d < f2) f2 = d; }
+    return [f1, f2, id]; }; }
+const _patCache = new Map();
+function patternField(name) {
+  if (_patCache.has(name)) return _patCache.get(name);
+  const N = PAT_N, H = new Float32Array(N * N); let C = null; const T = Math.PI * 2;
+  const n1 = makeNoise(64, 7), n2 = makeNoise(16, 11), n3 = makeNoise(8, 3);
+  const vor = name === 'leather' ? voronoi(18, 5) : name === 'terrazzo' ? voronoi(16, 21) : null;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N, v = y / N; let h = 0;
+    switch (name) {
+      case 'sandblast': h = fbm(n1, u, v, 3, 64) * .7 + n1(u * 256, v * 256) * .3; break;
+      case 'brushed': h = .5 + .5 * (fbm(n1, u * .02, v, 4, 64) - .5) * 2.2 + (n1(u * 4, v * 512) - .5) * .25; break;
+      case 'hairline': h = .5 + (n1(u * 2, v * 512) - .5) * .9 + (n1(u * 8, v * 256) - .5) * .3; break;
+      case 'knurl': { const a = Math.abs(Math.sin((u + v) * T * 8)), b = Math.abs(Math.sin((u - v) * T * 8)); h = Math.pow(Math.min(a, b), .6); break; }
+      case 'diamondplate': { const cu = (u * 6) % 1, cv = (v * 6) % 1, alt = (Math.floor(u * 6) + Math.floor(v * 6)) % 2; const ax = alt ? cu - .5 : cv - .5, ay = alt ? cv - .5 : cu - .5; const r = Math.hypot(ax * .35, ay * 1.6); h = r < .2 ? Math.cos(r / .2 * Math.PI / 2) : 0; break; }
+      case 'carbon': { const cu = u * 8, cv = v * 8, ci = Math.floor(cu), cj = Math.floor(cv), fu = cu - ci, fv = cv - cj; const tw = ((ci + cj) % 4 + 4) % 4 < 2; h = .35 + .65 * Math.sin((tw ? fu : fv) * Math.PI) * (tw ? 1 : .8); h *= .85 + .15 * Math.sin((tw ? fv : fu) * T * 6); break; }
+      case 'weave': { const cu = u * 16, cv = v * 16, ci = Math.floor(cu), cj = Math.floor(cv), fu = cu - ci, fv = cv - cj, over = (ci + cj) % 2 === 0; h = over ? Math.sin(fu * Math.PI) * .9 + .1 * Math.sin(fv * Math.PI) : Math.sin(fv * Math.PI) * .9 + .1 * Math.sin(fu * Math.PI); h *= .85 + .15 * n1(u * 128, v * 128); break; }
+      case 'knit': { const cu = (u * 16) % 1, cv = (v * 24) % 1; const side = cu < .5 ? cu * 2 : (1 - cu) * 2; const loop = Math.abs(cv - side * .5 - .25); h = .15 + .85 * Math.max(0, 1 - loop * 3.2) * Math.sin(cu * Math.PI); break; }
+      case 'leather': { const [f1, f2] = vor(u, v); h = Math.pow(Math.min(1, (f2 - f1) * 2.2), .45) * (.85 + .15 * n1(u * 128, v * 128)); break; }
+      case 'dimples': { const cu = (u * 10 + (Math.floor(v * 10) % 2) * .5) % 1, cv = (v * 10) % 1; const r = Math.hypot(cu - .5, cv - .5); h = r < .35 ? 1 - Math.cos(r / .35 * Math.PI / 2) : 1; break; }
+      case 'perforation': { const cu = (u * 12 + (Math.floor(v * 12) % 2) * .5) % 1, cv = (v * 12) % 1; const r = Math.hypot(cu - .5, cv - .5); h = r < .3 ? 0 : 1; if (!C) C = new Float32Array(N * N); C[y * N + x] = r < .3 ? 1 : 0; break; }
+      case 'hex': case 'honeycomb': { const s = name === 'hex' ? 8 : 6, qx = u * s * 1.5, qy = v * s * Math.sqrt(3); const hd = (px, py) => { const a = Math.abs(px), b = Math.abs(py); return Math.max(b * 2 / Math.sqrt(3), a + b / Math.sqrt(3)); };
+        let best = 9; for (let j = -1; j <= 2; j++) for (let i = -1; i <= 2; i++) { const cx = Math.floor(qx / 1.5) + i, cy = Math.floor(qy / Math.sqrt(3)) + j; const ox = cx * 1.5, oy = cy * Math.sqrt(3) + (((cx % 2) + 2) % 2 ? Math.sqrt(3) / 2 : 0); best = Math.min(best, hd(qx - ox, qy - oy)); }
+        h = name === 'hex' ? (best > .88 ? 0 : 1) : Math.min(1, Math.max(0, (1 - best) * 6)); break; }
+      case 'ribs': h = .5 + .5 * Math.sin(u * T * 12); break;
+      case 'stripes': h = (((u * 10) % 1) < .5 ? 1 : 0) * .7 + .3 * n1(u * 64, v * 4); break;
+      case 'grid': h = ((u * 10) % 1 < .08 || (v * 10) % 1 < .08) ? 0 : 1; break;
+      case 'checker': h = (Math.floor(u * 8) + Math.floor(v * 8)) % 2; break;
+      case 'scales': { const cu = (u * 10 + (Math.floor(v * 14) % 2) * .5) % 1, cv = (v * 14) % 1; h = Math.max(0, 1 - Math.hypot(cu - .5, (cv - .1) * 1.3) * 1.6); break; }
+      case 'marble': { const t = fbm(n2, u, v, 5, 4); h = Math.pow(Math.abs(Math.sin((u * 2 + v + t * 3.5) * T)), .25); h = 1 - (1 - h) * (.6 + .4 * fbm(n1, u, v, 3, 16)); break; }
+      case 'wood': { const t = fbm(n2, u * .5, v * .5, 4, 6); const ring = (v * 12 + t * 4 + Math.sin(u * T) * .4) % 1; h = Math.pow(Math.sin(ring * Math.PI), 3) * .7 + .3 * n1(u * 256, v * 6); break; }
+      case 'concrete': { h = fbm(n1, u, v, 5, 8) * .8 + .2 * n1(u * 300, v * 300); if (n3(u * 64, v * 64) > .82) h *= .3; break; }
+      case 'terrazzo': { const [f1, , id] = vor(u, v); const chip = f1 < .3 - .12 * n2(u * 40, v * 40); h = chip ? 1 : 0; if (!C) C = new Float32Array(N * N); C[y * N + x] = chip ? 1 + id : 0; break; }
+      case 'flake': h = n1(u * 512, v * 512) > .7 ? 1 : .3 + .2 * n1(u * 256, v * 256); break;
+    }
+    H[y * N + x] = clamp(h, 0, 1);
+  }
+  const f = { H, C }; _patCache.set(name, f); return f;
+}
+const _texCache = new Map();
+function patternTextures(p) {
+  const key = [p.pattern, p.color, p.patColor].join('|'); if (_texCache.has(key)) return _texCache.get(key);
+  const { H, C } = patternField(p.pattern), N = PAT_N;
+  const ca = new THREE.Color(p.color), cb = new THREE.Color(p.patColor || p.color), chip = ['#c94f3a', '#2f5d8a', '#e3b04b', '#3f3f3f', '#8aa58c', '#d9d4cc'].map(c => new THREE.Color(c));
+  const mkc = () => { const c = document.createElement('canvas'); c.width = c.height = N; return c; };
+  const cv1 = mkc(), cv2 = mkc(), cv3 = mkc(); const g1 = cv1.getContext('2d'), g2 = cv2.getContext('2d'), g3 = cv3.getContext('2d');
+  const I1 = g1.createImageData(N, N), I2 = g2.createImageData(N, N), I3 = g3.createImageData(N, N);
+  const toS = x => Math.round(255 * clamp(x <= .0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - .055, 0, 1));
+  const colorMix = ['marble', 'wood', 'concrete', 'stripes', 'carbon', 'knit', 'weave', 'leather', 'honeycomb', 'checker', 'grid', 'scales'].includes(p.pattern);
+  for (let i = 0; i < N * N; i++) {
+    const h = H[i]; let r, g, b;
+    if (p.pattern === 'terrazzo' && C[i] > 0) { const c = chip[Math.floor((C[i] - 1) * chip.length) % chip.length]; r = c.r; g = c.g; b = c.b; }
+    else if (p.pattern === 'perforation' && C[i] > 0) { r = cb.r * .15; g = cb.g * .15; b = cb.b * .15; }
+    else { const k = colorMix ? 1 - h : 0; r = ca.r + (cb.r - ca.r) * k; g = ca.g + (cb.g - ca.g) * k; b = ca.b + (cb.b - ca.b) * k; if (!colorMix) { const s = .9 + .1 * h; r *= s; g *= s; b *= s; } }
+    I1.data[i * 4] = toS(r); I1.data[i * 4 + 1] = toS(g); I1.data[i * 4 + 2] = toS(b); I1.data[i * 4 + 3] = 255;
+    const hv = Math.round(h * 255); I2.data[i * 4] = I2.data[i * 4 + 1] = I2.data[i * 4 + 2] = hv; I2.data[i * 4 + 3] = 255;
+    // tangent-space normal from the height field (path tracer has no bump maps)
+    const x = i % N, y = (i / N) | 0, hl = H[y * N + (x + N - 1) % N], hr = H[y * N + (x + 1) % N], hd = H[((y + N - 1) % N) * N + x], hu = H[((y + 1) % N) * N + x];
+    const nx = (hl - hr) * 4, ny = (hd - hu) * 4, nl = Math.hypot(nx, ny, 1);
+    I3.data[i * 4] = Math.round((nx / nl * .5 + .5) * 255); I3.data[i * 4 + 1] = Math.round((ny / nl * .5 + .5) * 255); I3.data[i * 4 + 2] = Math.round((1 / nl * .5 + .5) * 255); I3.data[i * 4 + 3] = 255;
+  }
+  g1.putImageData(I1, 0, 0); g2.putImageData(I2, 0, 0); g3.putImageData(I3, 0, 0);
+  const out = { map: cv1, height: cv2, normal: cv3 }; _texCache.set(key, out); return out;
+}
+function canvasTex(cv, srgb, rep, rot) { const t = new THREE.CanvasTexture(cv); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; t.repeat.set(rep, rep); t.rotation = rot || 0; t.center.set(.5, .5); return t; }
+const _imgCache = new Map();
+function imageFromURL(url) { if (_imgCache.has(url)) return _imgCache.get(url); const p = new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = url; }); _imgCache.set(url, p); return p; }
+
+/* ---------- three.js materials (one per project material, shared by linked parts) ---------- */
+const TM = {};   // key -> MeshPhysicalMaterial
+function disposeTex(m) { for (const k of ['map', 'normalMap', 'roughnessMap']) if (m[k]) { m[k].dispose(); m[k] = null; } }
+function applyDef(m, d, thin) {
+  disposeTex(m);
+  m.color.set(d.color); m.metalness = d.metalness; m.roughness = d.roughness; m.specularIntensity = d.specular ?? 1;
+  m.clearcoat = d.clearcoat; m.clearcoatRoughness = d.clearcoatRoughness;
+  m.transmission = d.transmission; m.ior = d.ior; m.thickness = (thin || d.thin) ? 0 : Math.max(.01, d.thickness);
+  m.attenuationColor.set(d.transmission > 0 && !(thin || d.thin) ? d.color : '#ffffff'); m.attenuationDistance = Infinity;
+  m.sheen = d.sheen; m.sheenRoughness = d.sheenRoughness; m.sheenColor.set(d.color).lerp(new THREE.Color('#ffffff'), .4);
+  m.iridescence = d.iridescence; m.iridescenceIOR = d.iridescenceIOR || 1.3; m.anisotropy = d.anisotropy;
+  m.emissive.set(d.emissiveIntensity > 0 ? d.emissive : '#000000'); m.emissiveIntensity = d.emissiveIntensity;
+  m.opacity = d.opacity ?? 1; m.transparent = (d.opacity ?? 1) < 1; m.side = THREE.DoubleSide;
+  const rep = 1 / Math.max(.05, d.patScale || 10), rot = (d.patRot || 0) * DEG;
+  if (d.pattern && d.pattern !== 'none') {
+    const tx = patternTextures(d);
+    m.map = canvasTex(tx.map, true, rep, rot); m.normalMap = canvasTex(tx.normal, false, rep, rot); m.normalScale.set(d.patDepth * 1.6, d.patDepth * 1.6);
+    if (['sandblast', 'brushed', 'hairline', 'flake'].includes(d.pattern)) { m.roughnessMap = canvasTex(tx.height, false, rep, rot); }
+  }
+  if (d.tex && d.tex.url) {
+    const trep = 1 / Math.max(.05, d.tex.scale || 50), trot = (d.tex.rot || 0) * DEG, url = d.tex.url;
+    imageFromURL(url).then(im => { if (!TMdefOf(m) || TMdefOf(m).tex?.url !== url) return; if (m.map) m.map.dispose(); const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; t.repeat.set(trep, trep); t.rotation = trot; t.center.set(.5, .5); t.needsUpdate = true; m.map = t; m.needsUpdate = true; markMats(); }).catch(() => { });
+  }
+  m.envMapIntensity = 1; m.needsUpdate = true;
+}
+function TMdefOf(m) { return ST.mats[m.userData.key]; }
+function matFor(key) {
+  if (!TM[key]) { TM[key] = new THREE.MeshPhysicalMaterial(); TM[key].userData.key = key; }
+  return TM[key];
+}
+function refreshMat(key) {
+  const d = ST.mats[key]; if (!d) return;
+  const users = ST.parts.filter(p => p.matKey === key), thin = users.some(p => !p.closed);
+  applyDef(matFor(key), d, thin); markMats(); thumbInvalidate(key);
+}
+function newMatKey() { return 'm' + (ST.nextMat++); }
+function addMat(def) { const k = newMatKey(); ST.mats[k] = { ...def }; return k; }
+function gcMats() { const used = new Set(ST.parts.map(p => p.matKey)); for (const k of Object.keys(ST.mats)) if (!used.has(k)) { delete ST.mats[k]; if (TM[k]) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; } } }
+
+/* =========================================================
+   ENVIRONMENTS — procedural studio HDRIs (float equirect), Poly Haven online HDRIs, user files
+   ========================================================= */
+const hex = h => new THREE.Color(h);   // linear
+const STUDIOS = [
+  { id: 'startup', name: '스타트업 스튜디오', top: '#8c8e93', hor: '#6e7075', bot: '#2c2d30', lights: [{ az: 10, el: 72, w: 34, h: 22, I: 7 }, { az: -72, el: 18, w: 7, h: 30, I: 5 }, { az: 72, el: 18, w: 7, h: 30, I: 5 }, { az: 180, el: 28, w: 24, h: 10, I: 3 }] },
+  { id: 'threepanel', name: '3패널 틸트', top: '#3a3b3e', hor: '#2c2d30', bot: '#141416', lights: [{ az: -45, el: 30, w: 16, h: 26, I: 8, tilt: 20 }, { az: 45, el: 30, w: 16, h: 26, I: 8, tilt: -20 }, { az: 0, el: 80, w: 30, h: 18, I: 6 }] },
+  { id: 'white', name: '포토 스튜디오 화이트', top: '#e8e9ec', hor: '#d4d6da', bot: '#8a8c90', lights: [{ az: 0, el: 30, w: 50, h: 30, I: 4 }, { az: 0, el: 85, w: 40, h: 40, I: 4 }] },
+  { id: 'dark', name: '다크 스튜디오 (림 라이트)', top: '#07070a', hor: '#050507', bot: '#020203', lights: [{ az: 140, el: 20, w: 5, h: 40, I: 18 }, { az: -140, el: 20, w: 5, h: 40, I: 18 }, { az: 20, el: 60, w: 18, h: 12, I: 5 }] },
+  { id: 'onelight', name: '원 라이트 소프트박스', top: '#1e1f22', hor: '#17181a', bot: '#0b0b0c', lights: [{ az: -35, el: 40, w: 36, h: 30, I: 12 }] },
+  { id: 'warm', name: '웜 프로덕트', top: '#9a8a76', hor: '#7d6d5c', bot: '#2e261f', lights: [{ az: -30, el: 50, w: 30, h: 26, I: 7, col: '#ffe1bd' }, { az: 90, el: 15, w: 8, h: 26, I: 4, col: '#ffd7a8' }, { az: 180, el: 30, w: 26, h: 10, I: 3 }] },
+  { id: 'cool', name: '쿨 블루 스튜디오', top: '#6f7f99', hor: '#56637a', bot: '#1d222c', lights: [{ az: 25, el: 55, w: 30, h: 24, I: 7, col: '#e6efff' }, { az: -100, el: 15, w: 8, h: 30, I: 6, col: '#a9c7ff' }, { az: 160, el: 25, w: 20, h: 10, I: 4 }] },
+  { id: 'even', name: '균일 그라디언트 (CMF 비교)', top: '#cfd0d3', hor: '#b7b9bd', bot: '#5d5f63', lights: [] },
+  { id: 'sky', name: '맑은 하늘', top: '#2c63c9', hor: '#a9c6ee', bot: '#55503f', sky: true, lights: [{ az: -40, el: 42, w: 1.4, h: 1.4, I: 3200, col: '#fff3dd', disc: true }] },
+  { id: 'sunset', name: '석양', top: '#33406b', hor: '#f0a060', bot: '#3a2a22', sky: true, lights: [{ az: 60, el: 4, w: 2.2, h: 2.2, I: 1400, col: '#ffb070', disc: true }] },
+  { id: 'window', name: '실내 · 창가', top: '#9b9387', hor: '#827a6f', bot: '#3d3832', lights: [{ az: 55, el: 18, w: 26, h: 22, I: 9, col: '#f4f8ff' }, { az: -120, el: 40, w: 30, h: 14, I: 1.5, col: '#ffe6c8' }] },
+  { id: 'ring', name: '링 라이트 정면', top: '#2a2b2e', hor: '#1f2023', bot: '#0d0d0e', lights: [{ az: 0, el: 12, w: 22, h: 22, I: 9, ring: true }, { az: 0, el: 85, w: 30, h: 30, I: 2 }] },
+];
+function studioTexture(def, W = 1024) {
+  const H = W / 2, data = new Float32Array(W * H * 4);
+  const top = hex(def.top), hor = hex(def.hor), bot = hex(def.bot);
+  const L = def.lights.map(l => { const az = l.az * DEG, el = l.el * DEG; const c = new THREE.Vector3(Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)).normalize();
+    let u = new THREE.Vector3(0, 1, 0).cross(c); if (u.lengthSq() < 1e-6) u.set(1, 0, 0); u.normalize(); let v = c.clone().cross(u).normalize();
+    if (l.tilt) { const q = new THREE.Quaternion().setFromAxisAngle(c, l.tilt * DEG); u.applyQuaternion(q); v.applyQuaternion(q); }
+    return { c, u, v, tw: Math.tan(l.w * DEG / 2), th: Math.tan(l.h * DEG / 2), I: l.I, col: hex(l.col || '#ffffff'), disc: l.disc, ring: l.ring }; });
+  const d = new THREE.Vector3();
+  for (let y = 0; y < H; y++) {
+    const e = ((y + .5) / H - .5) * Math.PI, ce = Math.cos(e), se = Math.sin(e);
+    for (let x = 0; x < W; x++) {
+      const a = ((x + .5) / W - .5) * 2 * Math.PI; d.set(Math.cos(a) * ce, se, Math.sin(a) * ce);
+      let r, g, b;
+      if (se >= 0) { const t = Math.pow(se, def.sky ? .5 : .7); r = hor.r + (top.r - hor.r) * t; g = hor.g + (top.g - hor.g) * t; b = hor.b + (top.b - hor.b) * t; }
+      else { const t = Math.pow(-se, .35); r = hor.r + (bot.r - hor.r) * t; g = hor.g + (bot.g - hor.g) * t; b = hor.b + (bot.b - hor.b) * t; }
+      for (const l of L) {
+        const dc = d.dot(l.c); if (dc <= 0) continue;
+        const px = d.dot(l.u) / dc, py = d.dot(l.v) / dc; let k = 0;
+        if (l.disc) { const rr = Math.hypot(px / l.tw, py / l.th); k = rr < 1 ? 1 : Math.exp(-(rr - 1) * 6) * .02; }
+        else if (l.ring) { const rr = Math.hypot(px / l.tw, py / l.th); k = Math.exp(-Math.pow((rr - .8) / .1, 2)); }
+        else { const sx = 1 - smooth(.86, 1.02, Math.abs(px) / l.tw), sy = 1 - smooth(.86, 1.02, Math.abs(py) / l.th); k = sx * sy * (1 - .25 * Math.hypot(px / l.tw, py / l.th)); }
+        if (k > 0) { r += l.col.r * l.I * k; g += l.col.g * l.I * k; b += l.col.b * l.I * k; }
+      }
+      if (def.sky && se < 0) { const f = Math.exp(se * 8); r *= .6 + .4 * f; g *= .6 + .4 * f; b *= .6 + .4 * f; }
+      const i = (y * W + x) * 4; data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 1;
+    }
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType);
+  t.mapping = THREE.EquirectangularReflectionMapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.colorSpace = THREE.LinearSRGBColorSpace; t.generateMipmaps = false; t.needsUpdate = true;
+  return t;
+}
+function smooth(a, b, x) { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+function gradientTexture(topHex, botHex, W = 256) {
+  const H = W / 2, data = new Float32Array(W * H * 4), a = hex(topHex), b = hex(botHex);
+  for (let y = 0; y < H; y++) { const s = (y + .5) / H, t = smooth(.15, .85, s); for (let x = 0; x < W; x++) { const i = (y * W + x) * 4; data[i] = b.r + (a.r - b.r) * t; data[i + 1] = b.g + (a.g - b.g) * t; data[i + 2] = b.b + (a.b - b.b) * t; data[i + 3] = 1; } }
+  const t = new THREE.DataTexture(data, W, H, THREE.RGBAFormat, THREE.FloatType); t.mapping = THREE.EquirectangularReflectionMapping; t.magFilter = t.minFilter = THREE.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true; return t;
+}
+function solidTexture(h) { return gradientTexture(h, h, 16); }
+/* thumbnail of an equirect float texture → dataURL (simple Reinhard) */
+function envThumb(tex, w = 160) {
+  const img = tex.image, W = img.width, H = img.height, d = img.data, h = w / 2, cv = document.createElement('canvas'); cv.width = w; cv.height = h; const g = cv.getContext('2d'), I = g.createImageData(w, h);
+  const isHalf = d instanceof Uint16Array, rd = isHalf ? v => THREE.DataUtils.fromHalfFloat(v) : v => v, ch = d.length / (W * H);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const sx = Math.floor(x / w * W), sy = Math.min(H - 1, Math.floor((tex.flipY ? (y + .5) / h : 1 - (y + .5) / h) * H)), si = (sy * W + sx) * ch, o = (y * w + x) * 4;
+    for (let k = 0; k < 3; k++) { const v = rd(d[si + k]) * 1.2; I.data[o + k] = 255 * Math.pow(v / (1 + v), 1 / 2.2); } I.data[o + 3] = 255; }
+  g.putImageData(I, 0, 0); return cv.toDataURL('image/jpeg', .85);
+}
+const ENV = { tex: null, cache: {}, thumbs: {}, user: [], ph: null, phCat: 'studio' };
+function studioById(id) { return STUDIOS.find(s => s.id === id) || STUDIOS[0]; }
+function studioTex(id) { if (!ENV.cache['s:' + id]) ENV.cache['s:' + id] = studioTexture(studioById(id)); return ENV.cache['s:' + id]; }
+function studioThumb(id) { if (!ENV.thumbs['s:' + id]) ENV.thumbs['s:' + id] = envThumb(studioTexture(studioById(id), 256)); return ENV.thumbs['s:' + id]; }
+const hdrLoader = new HDRLoader().setDataType(THREE.HalfFloatType), exrLoader = new EXRLoader().setDataType(THREE.HalfFloatType);
+async function loadHDRFromBuffer(buf, name) {
+  const ext = name.split('.').pop().toLowerCase(); let tex;
+  if (ext === 'hdr') { const d = hdrLoader.parse(buf); tex = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type); }
+  else if (ext === 'exr') { const d = exrLoader.parse(buf); tex = new THREE.DataTexture(d.data, d.width, d.height, d.format, d.type); }
+  else { const url = URL.createObjectURL(new Blob([buf])); const im = await imageFromURL(url); const cv = document.createElement('canvas'); cv.width = im.width; cv.height = im.height; cv.getContext('2d').drawImage(im, 0, 0); const px = cv.getContext('2d').getImageData(0, 0, im.width, im.height).data; const f = new Float32Array(im.width * im.height * 4); for (let i = 0; i < f.length; i++) f[i] = i % 4 === 3 ? 1 : Math.pow(px[i] / 255, 2.2) * 1.5; const fl = new Float32Array(f.length); const W = im.width, H = im.height; for (let y = 0; y < H; y++) fl.set(f.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4); tex = new THREE.DataTexture(fl, W, H, THREE.RGBAFormat, THREE.FloatType); }
+  tex.mapping = THREE.EquirectangularReflectionMapping; tex.magFilter = tex.minFilter = THREE.LinearFilter; tex.generateMipmaps = false; tex.colorSpace = THREE.LinearSRGBColorSpace; tex.flipY = ext === 'hdr'; tex.needsUpdate = true;
+  return tex;
+}
+const PH_API = 'https://api.polyhaven.com';
+async function polyHavenList(cat) {
+  ENV.phList = ENV.phList || {}; if (ENV.phList[cat]) return ENV.phList[cat];
+  const r = await fetch(`${PH_API}/assets?type=hdris&categories=${encodeURIComponent(cat)}`); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json(); const list = Object.entries(j).map(([id, a]) => ({ id, name: a.name || id, thumb: a.thumbnail_url || `https://cdn.polyhaven.com/asset_img/thumbs/${id}.png?width=256&height=128`, dl: a.download_count || 0 })).sort((a, b) => b.dl - a.dl).slice(0, 60);
+  ENV.phList[cat] = list; return list;
+}
+async function polyHavenTex(id, res = '1k') {
+  const key = 'ph:' + id + ':' + res; if (ENV.cache[key]) return ENV.cache[key];
+  let url = `https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/${res}/${id}_${res}.hdr`;
+  try { const f = await (await fetch(`${PH_API}/files/${id}`)).json(); const u = f?.hdri?.[res]?.hdr?.url; if (u) url = u; } catch (e) { }
+  const r = await fetch(url); if (!r.ok) throw new Error('HTTP ' + r.status);
+  const tex = await loadHDRFromBuffer(await r.arrayBuffer(), 'x.hdr'); ENV.cache[key] = tex; return tex;
+}
+let _bgTex = null;
+async function applyEnv() {
+  const E = ST.env; let tex = ENV.tex;
+  try {
+    if (E.kind === 'studio') tex = studioTex(E.id);
+    else if (E.kind === 'ph') { busy(true, `HDRI 내려받는 중… (${E.name})`); tex = await polyHavenTex(E.id, E.res || '1k'); }
+    else if (E.kind === 'user') { const u = ENV.user.find(x => x.id === E.id); if (u) tex = u.tex; else { E.kind = 'studio'; E.id = 'startup'; tex = studioTex('startup'); } }
+  } catch (e) { toast('HDRI를 불러오지 못했습니다: ' + e.message + ' — 내장 스튜디오를 사용합니다.'); E.kind = 'studio'; E.id = 'startup'; E.name = studioById('startup').name; tex = studioTex('startup'); }
+  finally { busy(false); }
+  ENV.tex = tex;
+  scene.environment = tex; scene.environmentIntensity = E.intensity; scene.environmentRotation.set(0, E.rotation * DEG, 0);
+  if (_bgTex) { _bgTex.dispose(); _bgTex = null; }
+  if (E.bg === 'env') { scene.background = tex; scene.backgroundBlurriness = E.blur; scene.backgroundIntensity = E.intensity; scene.backgroundRotation.set(0, E.rotation * DEG, 0); }
+  else if (E.bg === 'color') { scene.background = _bgTex = solidTexture(E.bgColor); scene.backgroundBlurriness = 0; scene.backgroundIntensity = 1; scene.backgroundRotation.set(0, 0, 0); }
+  else if (E.bg === 'gradient') { scene.background = _bgTex = gradientTexture(E.bgTop, E.bgBottom); scene.backgroundBlurriness = 0; scene.backgroundIntensity = 1; scene.backgroundRotation.set(0, 0, 0); }
+  else scene.background = null;
+  $('vpwrap').classList.toggle('alpha', E.bg === 'transparent');
+  renderer.setClearColor(0x000000, 0);
+  markEnv(); scheduleSave();
+}
+
+/* =========================================================
+   GEOMETRY HELPERS — box-projected UVs (mm, like K·Rhino) + tangents
+   ========================================================= */
+function boxUV(pos, nrm) {
+  const uv = new Float32Array(pos.length / 3 * 2);
+  for (let t = 0; t + 8 < pos.length; t += 9) {
+    const nx = Math.abs(nrm[t] + nrm[t + 3] + nrm[t + 6]), ny = Math.abs(nrm[t + 1] + nrm[t + 4] + nrm[t + 7]), nz = Math.abs(nrm[t + 2] + nrm[t + 5] + nrm[t + 8]);
+    const [a, b] = nz >= nx && nz >= ny ? [0, 1] : nx >= ny ? [1, 2] : [0, 2];
+    for (let k = 0; k < 3; k++) { const i = t + k * 3, j = (t / 3 + k) * 2; uv[j] = pos[i + a]; uv[j + 1] = pos[i + b]; }
+  }
+  return uv;
+}
+function flatTangents(pos, nrm, uv) {
+  const n = pos.length / 3, tan = new Float32Array(n * 4), e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), T = new THREE.Vector3(), B = new THREE.Vector3(), N = new THREE.Vector3(), t2 = new THREE.Vector3();
+  for (let v = 0; v + 2 < n; v += 3) {
+    const i0 = v * 3, i1 = i0 + 3, i2 = i0 + 6, u0 = v * 2;
+    e1.set(pos[i1] - pos[i0], pos[i1 + 1] - pos[i0 + 1], pos[i1 + 2] - pos[i0 + 2]); e2.set(pos[i2] - pos[i0], pos[i2 + 1] - pos[i0 + 1], pos[i2 + 2] - pos[i0 + 2]);
+    const du1 = uv[u0 + 2] - uv[u0], dv1 = uv[u0 + 3] - uv[u0 + 1], du2 = uv[u0 + 4] - uv[u0], dv2 = uv[u0 + 5] - uv[u0 + 1]; const r = du1 * dv2 - du2 * dv1;
+    if (Math.abs(r) < 1e-20) { T.set(1, 0, 0); B.set(0, 1, 0); } else { const f = 1 / r; T.copy(e1).multiplyScalar(dv2).addScaledVector(e2, -dv1).multiplyScalar(f); B.copy(e2).multiplyScalar(du1).addScaledVector(e1, -du2).multiplyScalar(f); }
+    for (let k = 0; k < 3; k++) { const vi = v + k; N.set(nrm[vi * 3], nrm[vi * 3 + 1], nrm[vi * 3 + 2]); t2.copy(T).addScaledVector(N, -N.dot(T)); if (t2.lengthSq() < 1e-20) { t2.set(1, 0, 0).addScaledVector(N, -N.x); if (t2.lengthSq() < 1e-12) t2.set(0, 1, 0); } t2.normalize();
+      const w = N.clone().cross(t2).dot(B) < 0 ? -1 : 1; tan.set([t2.x, t2.y, t2.z, w], vi * 4); }
+  }
+  return tan;
+}
+/* any BufferGeometry → non-indexed with position, normal, box uv (+ original uv), tangent */
+function prepGeo(g) {
+  if (g.index) g = g.toNonIndexed();
+  for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const pos = g.attributes.position.array, nrm = g.attributes.normal.array;
+  if (g.attributes.uv) g.userData.uvOrig = g.attributes.uv.array.slice();
+  const uv = boxUV(pos, nrm); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(pos, nrm, uv), 4));
+  g.computeBoundingBox(); g.computeBoundingSphere(); return g;
+}
+function geoFromArrays(pos, nrm) { const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos instanceof Float32Array ? pos : new Float32Array(pos), 3)); if (nrm && nrm.length === pos.length) g.setAttribute('normal', new THREE.BufferAttribute(nrm instanceof Float32Array ? nrm : new Float32Array(nrm), 3)); return g; }
+function setUVMode(part, mode) {
+  const g = part.mesh.geometry; part.uvMode = mode;
+  const uv = mode === 'uv' && g.userData.uvOrig ? g.userData.uvOrig : boxUV(g.attributes.position.array, g.attributes.normal.array);
+  g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uv), 2)); g.setAttribute('tangent', new THREE.BufferAttribute(flatTangents(g.attributes.position.array, g.attributes.normal.array, g.attributes.uv.array), 4)); markScene();
+}
+
+/* =========================================================
+   SubD (Catmull-Clark with creases — same rules as K·Rhino)
+   ========================================================= */
+const ek = (a, b) => a < b ? a + '_' + b : b + '_' + a;
+function ccStep(Vs, F, crease) {
+  const nv = Vs.length, E = new Map(), vEdges = Array.from({ length: nv }, () => []), vFaces = Array.from({ length: nv }, () => []);
+  F.forEach((f, fi) => f.forEach((a, i) => { const b = f[(i + 1) % f.length], k = ek(a, b); let e = E.get(k); if (!e) { e = { a, b, faces: [], idx: E.size }; E.set(k, e); vEdges[a].push(e); vEdges[b].push(e); } e.faces.push(fi); vFaces[a].push(fi); }));
+  const isCr = e => e.faces.length !== 2 || crease.has(ek(e.a, e.b));
+  const FP = F.map(f => { const c = [0, 0, 0]; f.forEach(i => { c[0] += Vs[i][0]; c[1] += Vs[i][1]; c[2] += Vs[i][2]; }); return c.map(x => x / f.length); });
+  const EP = new Array(E.size);
+  for (const e of E.values()) { const A = Vs[e.a], B = Vs[e.b]; if (isCr(e)) EP[e.idx] = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2, (A[2] + B[2]) / 2]; else { const f1 = FP[e.faces[0]], f2 = FP[e.faces[1]]; EP[e.idx] = [0, 1, 2].map(k => (A[k] + B[k] + f1[k] + f2[k]) / 4); } }
+  const VP = Vs.map((v, i) => {
+    const es = vEdges[i]; if (!es.length) return v.slice(); const cr = es.filter(isCr);
+    if (cr.length >= 3) return v.slice();
+    if (cr.length === 2) { const o1 = Vs[cr[0].a === i ? cr[0].b : cr[0].a], o2 = Vs[cr[1].a === i ? cr[1].b : cr[1].a]; return [0, 1, 2].map(k => (6 * v[k] + o1[k] + o2[k]) / 8); }
+    const n = es.length, Q = [0, 0, 0], Rm = [0, 0, 0]; const fs = vFaces[i];
+    fs.forEach(fi => { for (let k = 0; k < 3; k++) Q[k] += FP[fi][k] / fs.length; });
+    es.forEach(e => { const o = Vs[e.a === i ? e.b : e.a]; for (let k = 0; k < 3; k++) Rm[k] += (v[k] + o[k]) / 2 / n; });
+    return [0, 1, 2].map(k => (Q[k] + 2 * Rm[k] + (n - 3) * v[k]) / n);
+  });
+  const V2 = VP.concat(EP, FP), eOff = nv, fOff = nv + E.size, F2 = [], cr2 = new Set();
+  F.forEach((f, fi) => f.forEach((a, i) => { const b = f[(i + 1) % f.length], p = f[(i - 1 + f.length) % f.length]; F2.push([a, eOff + E.get(ek(a, b)).idx, fOff + fi, eOff + E.get(ek(p, a)).idx]); }));
+  for (const e of E.values()) if (crease.has(ek(e.a, e.b))) { const m = eOff + e.idx; cr2.add(ek(e.a, m)); cr2.add(ek(m, e.b)); }
+  return { V: V2, F: F2, cr: cr2 };
+}
+function limitPositions(Vs, F, crease) {
+  const nv = Vs.length, nbE = Array.from({ length: nv }, () => new Map()), diag = Array.from({ length: nv }, () => []), cnt = new Map();
+  F.forEach(f => f.forEach((a, i) => { const b = f[(i + 1) % f.length]; nbE[a].set(b, true); nbE[b].set(a, true); const k = ek(a, b); cnt.set(k, (cnt.get(k) || 0) + 1); if (f.length === 4) diag[a].push(f[(i + 2) % 4]); }));
+  return Vs.map((v, i) => {
+    const nb = [...nbE[i].keys()], crs = nb.filter(j => cnt.get(ek(i, j)) !== 2 || crease.has(ek(i, j)));
+    if (crs.length >= 3) return v.slice();
+    if (crs.length === 2) { const a = Vs[crs[0]], b = Vs[crs[1]]; return [0, 1, 2].map(k => (a[k] + 4 * v[k] + b[k]) / 6); }
+    const n = nb.length; if (!n) return v.slice(); const s = [0, 0, 0], d = [0, 0, 0];
+    nb.forEach(j => { for (let k = 0; k < 3; k++) s[k] += Vs[j][k]; }); diag[i].forEach(j => { for (let k = 0; k < 3; k++) d[k] += Vs[j][k]; });
+    return [0, 1, 2].map(k => (n * n * v[k] + 4 * s[k] + d[k]) / (n * (n + 5)));
+  });
+}
+function subdGeometry(o, quality) {
+  let L = { V: o.v.map(p => p.slice()), F: o.f.map(f => f.slice()), cr: new Set((o.cr || []).map(([a, b]) => ek(a, b))) };
+  const n = o.f.length, extra = quality === 'ultra' ? 1 : quality === 'normal' ? -1 : 0;
+  const k = Math.max(1, (n > 600 ? 2 : n > 150 ? 3 : 4) + extra);
+  for (let i = 0; i < k; i++) L = ccStep(L.V, L.F, L.cr);
+  const lim = limitPositions(L.V, L.F, L.cr), pos = new Float32Array(lim.length * 3); lim.forEach((p, i) => pos.set(p, i * 3));
+  const idx = []; for (const f of L.F) { idx.push(f[0], f[1], f[2], f[0], f[2], f[3]); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return toCreasedNormals(g, 40 * DEG);
+}
+
+/* =========================================================
+   OPENCASCADE KERNEL (B-rep from K·Rhino, STEP) — replicad-opencascadejs WASM, loaded on demand
+   ========================================================= */
+let OC = null, _ocP = null;
+const KERNEL_BASE = 'https://cdn.jsdelivr.net/npm/replicad-opencascadejs@1.2.1/dist/';
+async function fetchProgress(url, onp) {
+  const r = await fetch(url); if (!r.ok) throw new Error(r.status + ' ' + url);
+  const total = +r.headers.get('content-length') || 23e6; if (!r.body || !r.body.getReader) return new Uint8Array(await r.arrayBuffer());
+  const rd = r.body.getReader(), chunks = []; let got = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; chunks.push(value); got += value.length; onp && onp(Math.min(99, Math.round(got / total * 100))); }
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out;
+}
+function loadKernel() {
+  if (_ocP) return _ocP;
+  _ocP = (async () => {
+    busy(true, '지오메트리 커널(OpenCascade) 내려받는 중…', 0);
+    const init = (await import(KERNEL_BASE + 'replicad_single.js')).default;
+    const bytes = await fetchProgress(KERNEL_BASE + 'replicad_single.wasm', p => busy(true, `지오메트리 커널(OpenCascade) 내려받는 중… ${p}%`, p));
+    busy(true, '지오메트리 커널 준비 중…', 100);
+    OC = await init({ instantiateWasm(imports, ok) { WebAssembly.instantiate(bytes, imports).then(r => ok(r.instance, r.module)); return {}; }, print: () => { }, printErr: () => { } });
+    return OC;
+  })().catch(e => { _ocP = null; throw e; });
+  return _ocP;
+}
+const oP = () => new OC.Message_ProgressRange();
+function explore(s, type) { const out = [], ex = new OC.TopExp_Explorer(s, OC.TopAbs_ShapeEnum[type], OC.TopAbs_ShapeEnum.TopAbs_SHAPE); for (; ex.More(); ex.Next()) out.push(ex.Current()); ex.delete(); return out; }
+function fromB64(b) { const bin = atob(b), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); OC.FS.writeFile('/r.bin', u8); const sh = new OC.TopoDS_Shape(); OC.BinTools.Read(sh, '/r.bin', oP()); return sh; }
+const QUAL = { normal: [6e-4, .17], high: [2e-4, .1], ultra: [7e-5, .05] };
+function tessShape(sh, quality) {
+  const box = new OC.Bnd_Box(); OC.BRepBndLib.Add(sh, box, false); const a = box.CornerMin(), b = box.CornerMax(); const size = Math.hypot(b.X() - a.X(), b.Y() - a.Y(), b.Z() - a.Z()) || 1;
+  const [ql, qa] = QUAL[quality] || QUAL.high, lin = Math.max(size * ql, 0.0015);
+  new OC.BRepMesh_IncrementalMesh(sh, lin, false, qa, false);
+  const pos = [], nrm = [], V3 = THREE.Vector3;
+  for (const f of explore(sh, 'TopAbs_FACE')) {
+    const F = OC.TopoDS.Face(f), loc = new OC.TopLoc_Location(), T = OC.BRep_Tool.Triangulation(F, loc, 0); if (!T || T.IsNull?.()) continue;
+    const tr = loc.Transformation(), nn = T.NbNodes(), P = [], N = [];
+    for (let i = 1; i <= nn; i++) { const p = T.Node(i).Transformed(tr); P.push(new V3(p.X(), p.Y(), p.Z())); N.push(new V3()); }
+    const rev = String(F.Orientation()).includes('REVERSED'), tris = [];
+    for (let t = 1; t <= T.NbTriangles(); t++) { const q = T.Triangle(t); let i0 = q.Value(1) - 1, i1 = q.Value(2) - 1, i2 = q.Value(3) - 1; if (rev) [i1, i2] = [i2, i1]; tris.push([i0, i1, i2]); const n = P[i1].clone().sub(P[i0]).cross(P[i2].clone().sub(P[i0])); N[i0].add(n); N[i1].add(n); N[i2].add(n); }
+    N.forEach(n => n.normalize());
+    try { if (T.HasUVNodes()) { const g = new OC.BRepGProp_Face(F, false), gp = new OC.gp_Pnt(0, 0, 0), gv = new OC.gp_Vec(0, 0, 0), ident = loc.IsIdentity();
+      for (let i = 1; i <= nn; i++) { const uv = T.UVNode(i); g.Normal(uv.X(), uv.Y(), gp, gv); let x = gv.X(), y = gv.Y(), z = gv.Z(); if (!ident) { const w = gv.Transformed(tr); x = w.X(); y = w.Y(); z = w.Z(); }
+        const l = Math.hypot(x, y, z); if (l < 1e-12) continue; const a0 = N[i - 1], d = (x * a0.x + y * a0.y + z * a0.z) / l; if (Math.abs(d) < .2) continue; a0.set(x / l, y / l, z / l); if (d < 0) a0.negate(); } } } catch (e) { }
+    for (const [i0, i1, i2] of tris) for (const i of [i0, i1, i2]) { pos.push(P[i].x, P[i].y, P[i].z); nrm.push(N[i].x, N[i].y, N[i].z); }
+  }
+  return { pos: new Float32Array(pos), nrm: new Float32Array(nrm) };
+}
+function stepShapes(text) { OC.FS.writeFile('/in.step', text); const r = new OC.STEPControl_Reader(); r.ReadFile('/in.step'); r.TransferRoots(oP()); const sh = r.OneShape(); const solids = explore(sh, 'TopAbs_SOLID'); if (solids.length) return solids; const shells = explore(sh, 'TopAbs_SHELL'); if (shells.length) return shells; return [sh]; }
+
+/* =========================================================
+   MODEL — parts, orientation, placement on the ground
+   ========================================================= */
+let bvhLib = null; import('three-mesh-bvh').then(m => { bvhLib = m; THREE.Mesh.prototype.raycast = m.acceleratedRaycast; }).catch(() => { });
+function clearModel() {
+  for (const p of ST.parts) { orient.remove(p.mesh); p.mesh.geometry.disposeBoundsTree?.(); p.mesh.geometry.dispose(); }
+  ST.parts = []; for (const k of Object.keys(TM)) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
+  ST.mats = {}; ST.sel = null; ST.curMat = null; selOverlay();
+}
+function defSig(d) { const { name, ...r } = d; return JSON.stringify(r) + '|' + name; }
+function setModel(items, info, opts = {}) {
+  clearModel();
+  const sigMap = new Map();
+  for (const it of items) {
+    if (!it.geo || !it.geo.attributes.position || it.geo.attributes.position.count < 3) continue;
+    const geo = prepGeo(it.geo);
+    const sig = defSig(it.def); let key = sigMap.get(sig); if (!key) { key = addMat(it.def); sigMap.set(sig, key); }
+    const p = { id: ST.nextPart++, name: it.name || '부품', group: it.group || '모델', closed: !!it.closed, matKey: key, visible: it.visible !== false, uvMode: 'box' };
+    p.mesh = new THREE.Mesh(geo, matFor(key)); p.mesh.userData.part = p; p.mesh.visible = p.visible; orient.add(p.mesh); ST.parts.push(p);
+  }
+  for (const p of ST.parts) { const d = ST.mats[p.matKey]; if (d.mapping === 'uv' && p.mesh.geometry.userData.uvOrig) setUVMode(p, 'uv'); }
+  Object.keys(ST.mats).forEach(refreshMat);
+  ST.model = info; ST.up = info.up || 'Z'; ST.unit = info.unit || 'mm';
+  $('docname').textContent = (info.name || '모델') + (info.format ? ` · ${info.format}` : '');
+  $('welcome').style.display = ST.parts.length ? 'none' : 'flex';
+  applyOrientation(); if (!opts.keepCamera) fitCamera(true);
+  ST.undo = []; ST.redo = []; renderProj(); renderLib();
+  const tris = ST.parts.reduce((a, p) => a + p.mesh.geometry.attributes.position.count / 3, 0);
+  toast(`${info.name || '모델'} — 부품 ${ST.parts.length}개, 삼각형 ${Math.round(tris).toLocaleString()}개`);
+  scheduleSave();
+}
+function applyOrientation() {
+  orient.rotation.set(ST.up === 'Z' ? -Math.PI / 2 : 0, 0, 0);
+  modelRoot.scale.setScalar(UNIT[ST.unit] || 1); modelRoot.position.set(0, 0, 0); modelRoot.updateMatrixWorld(true);
+  const box = new THREE.Box3(); for (const p of ST.parts) box.expandByObject(p.mesh);
+  if (box.isEmpty()) box.set(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 100, 50));
+  modelRoot.position.set(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2); modelRoot.updateMatrixWorld(true);
+  ST.box = box.clone().translate(modelRoot.position);
+  rebuildGround(); placeAux(); selOverlay(); markScene();
+}
+function modelSphere() { const s = new THREE.Sphere(); (ST.box || new THREE.Box3(new THREE.Vector3(-50, 0, -50), new THREE.Vector3(50, 100, 50))).getBoundingSphere(s); return s; }
+
+/* ---------- camera ---------- */
+function setFocal(f) { ST.cam.focal = f; camera.filmGauge = 35; camera.setFocalLength(f); markCam(); }
+function fitCamera(resetDir, az = 35, el = 20) {
+  const s = modelSphere(), dir = new THREE.Vector3();
+  if (resetDir || camera.position.distanceTo(controls.target) < 1e-6) dir.set(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), Math.cos(az * DEG) * Math.cos(el * DEG));
+  else dir.copy(camera.position).sub(controls.target).normalize();
+  const vf = camera.fov * DEG, hf = 2 * Math.atan(Math.tan(vf / 2) * camera.aspect), f = Math.min(vf, hf);
+  const dist = s.radius / Math.sin(f / 2) * 1.08;
+  controls.target.copy(s.center); camera.position.copy(s.center).addScaledVector(dir, dist);
+  camera.near = Math.max(s.radius / 200, .01); camera.far = s.radius * 400; camera.updateProjectionMatrix(); controls.update();
+  if (!ST.cam.dof || !ST.cam.focusSet) { ST.cam.focus = Math.round(dist); camera.focusDistance = dist; }
+  markCam();
+}
+function stdView(name) {
+  const V = { front: [0, 8], back: [180, 8], left: [-90, 8], right: [90, 8], top: [0, 89.9], iso: [35, 20], iso2: [-35, 20], low: [25, 4] }[name]; if (!V) return;
+  fitCamera(true, V[0], V[1]); toast({ front: '정면', back: '후면', left: '좌측', right: '우측', top: '위', iso: '아이소 (오른쪽)', iso2: '아이소 (왼쪽)', low: '로우 앵글' }[name] + ' 뷰');
+}
+function applyCamProps() {
+  camera.fStop = ST.cam.dof ? ST.cam.fStop : 1e6; camera.focusDistance = ST.cam.focus; camera.apertureBlades = ST.cam.blades; markCam();
+}
+function camSnapshot() { return { pos: camera.position.toArray(), target: controls.target.toArray(), focal: ST.cam.focal, dof: ST.cam.dof, fStop: ST.cam.fStop, focus: ST.cam.focus }; }
+function camRestore(c) { camera.position.fromArray(c.pos); controls.target.fromArray(c.target); setFocal(c.focal || 50); Object.assign(ST.cam, { dof: !!c.dof, fStop: c.fStop || 4, focus: c.focus || ST.cam.focus }); controls.update(); applyCamProps(); }
+controls.addEventListener('change', () => { markCam(); });
+
+/* =========================================================
+   GROUND — baked contact shadow (works in the path tracer as an alpha-mapped plane) or a reflective fading floor
+   ========================================================= */
+function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { for (const k of ['map', 'alphaMap']) o.material[k]?.dispose(); o.material.dispose(); } }); g.clear(); }
+const blurMat = new THREE.ShaderMaterial({ uniforms: { map: { value: null }, dir: { value: new THREE.Vector2() }, edge: { value: 0 } }, depthTest: false, depthWrite: false,
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }',
+  fragmentShader: `uniform sampler2D map; uniform vec2 dir; uniform float edge; varying vec2 vUv;
+    void main(){ float w[5]; w[0]=.227027; w[1]=.1945946; w[2]=.1216216; w[3]=.054054; w[4]=.016216; vec4 c = texture2D(map, vUv) * w[0];
+      for (int i = 1; i < 5; i++) { c += texture2D(map, vUv + dir * float(i)) * w[i]; c += texture2D(map, vUv - dir * float(i)) * w[i]; }
+      if (edge > 0.) { vec2 d = abs(vUv - .5) * 2.; float f = (1. - smoothstep(.75, 1., d.x)) * (1. - smoothstep(.75, 1., d.y)); c.rgb *= f; }
+      gl_FragColor = c; }` });
+const quadGeo = new THREE.PlaneGeometry(2, 2), quadMesh = new THREE.Mesh(quadGeo, blurMat), quadScene = new THREE.Scene(), quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); quadMesh.frustumCulled = false; quadScene.add(quadMesh);
+function bakeContactShadow(S, fall) {
+  const N = 512, rtA = new THREE.WebGLRenderTarget(N, N, { type: THREE.HalfFloatType }), rtB = rtA.clone();
+  const cam = new THREE.OrthographicCamera(-S / 2, S / 2, S / 2, -S / 2, 0, fall); cam.position.set(0, -fall * .001, 0); cam.up.set(0, 0, 1); cam.lookAt(0, 1, 0); cam.updateMatrixWorld();
+  const mat = new THREE.ShaderMaterial({ side: THREE.DoubleSide, uniforms: { fall: { value: fall } },
+    vertexShader: 'varying float vY; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vY = w.y; gl_Position = projectionMatrix * viewMatrix * w; }',
+    fragmentShader: 'uniform float fall; varying float vY; void main(){ float a = 1. - smoothstep(0., fall, vY); a = a * a; gl_FragColor = vec4(a, a, a, 1.); }' });
+  const prev = { bg: scene.background, env: scene.environment, ov: scene.overrideMaterial, g: groundG.visible, a: auxG.visible, tm: renderer.toneMapping, cc: renderer.getClearColor(new THREE.Color()), ca: renderer.getClearAlpha(), rt: renderer.getRenderTarget() };
+  scene.background = null; scene.environment = null; scene.overrideMaterial = mat; groundG.visible = false; auxG.visible = false; renderer.toneMapping = THREE.NoToneMapping;
+  renderer.setClearColor(0x000000, 1); renderer.setRenderTarget(rtA); renderer.clear(); renderer.render(scene, cam);
+  scene.overrideMaterial = prev.ov; scene.background = prev.bg; scene.environment = prev.env; groundG.visible = prev.g; auxG.visible = prev.a;
+  const passes = 2 + Math.round(ST.env.shadowSoft * 6), spread = (.6 + ST.env.shadowSoft * 2.4) / N;
+  let src = rtA, dst = rtB;
+  for (let i = 0; i < passes; i++) for (const d of [[spread, 0], [0, spread]]) { blurMat.uniforms.map.value = src.texture; blurMat.uniforms.dir.value.set(d[0], d[1]); blurMat.uniforms.edge.value = (i === passes - 1 && d[1]) ? 1 : 0; renderer.setRenderTarget(dst); renderer.render(quadScene, quadCam); [src, dst] = [dst, src]; }
+  const buf = new Uint16Array(N * N * 4); renderer.readRenderTargetPixels(src, 0, 0, N, N, buf);
+  const u8 = new Uint8Array(N * N * 4); for (let i = 0; i < N * N; i++) { const v = Math.round(clamp(THREE.DataUtils.fromHalfFloat(buf[i * 4]), 0, 1) * 255); u8[i * 4] = u8[i * 4 + 1] = u8[i * 4 + 2] = v; u8[i * 4 + 3] = 255; }
+  renderer.setRenderTarget(prev.rt); renderer.setClearColor(prev.cc, prev.ca); renderer.toneMapping = prev.tm;
+  rtA.dispose(); rtB.dispose(); mat.dispose();
+  const t = new THREE.DataTexture(u8, N, N, THREE.RGBAFormat); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
+function radialFade(fade) {
+  const N = 256, cv = document.createElement('canvas'); cv.width = cv.height = N; const g = cv.getContext('2d'), gr = g.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2);
+  gr.addColorStop(0, '#fff'); gr.addColorStop(clamp(1 - fade, .05, .95), '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, N, N);
+  const t = new THREE.CanvasTexture(cv); return t;
+}
+function rebuildGround() {
+  disposeGroup(groundG); if (!ST.parts.length || !ST.box) { markScene(); return; }
+  const E = ST.env, size = ST.box.getSize(new THREE.Vector3()), R = modelSphere().radius;
+  if (E.ground === 'contact') {
+    const S = Math.max(size.x, size.z) * 1.6 + size.y * .5, fall = Math.max(size.y * .55, R * .25);
+    const tex = bakeContactShadow(S, fall);
+    const m = new THREE.MeshPhysicalMaterial({ color: 0x000000, roughness: 1, metalness: 0, specularIntensity: 0, transparent: true, opacity: E.shadowOpacity, alphaMap: tex, depthWrite: false, side: THREE.DoubleSide });
+    m.castShadow = false;   // path tracer: never blocks light
+    const pl = new THREE.Mesh(new THREE.PlaneGeometry(S, S).rotateX(Math.PI / 2), m); pl.position.y = R * 2e-4; pl.renderOrder = -1; pl.userData.ground = true; groundG.add(pl);
+  } else if (E.ground === 'floor') {
+    const m = new THREE.MeshPhysicalMaterial({ color: E.floorColor, roughness: E.floorRough, metalness: 0, transparent: true, alphaMap: radialFade(E.floorFade), side: THREE.DoubleSide, depthWrite: true });
+    const pl = new THREE.Mesh(new THREE.CircleGeometry(R * 9, 128).rotateX(-Math.PI / 2), m); pl.position.y = -R * 1e-4; pl.userData.ground = true; groundG.add(pl);
+  }
+  markScene();
+}
+
+/* ---------- auxiliary area lights (key / fill / rim) ---------- */
+const AUX = {};
+for (const [k, az, el, d] of [['key', -45, 38, 2.4], ['fill', 65, 12, 3], ['rim', 165, 42, 2.4]]) { const l = new THREE.RectAreaLight(0xffffff, 5, 1, 1); l.userData = { az, el, d }; AUX[k] = l; auxG.add(l); }
+function placeAux() {
+  const s = modelSphere();
+  for (const k of ['key', 'fill', 'rim']) { const l = AUX[k], c = ST.light[k], { az, el, d } = l.userData;
+    l.position.set(s.center.x + Math.sin(az * DEG) * Math.cos(el * DEG) * s.radius * d, s.center.y + Math.sin(el * DEG) * s.radius * d, s.center.z + Math.cos(az * DEG) * Math.cos(el * DEG) * s.radius * d);
+    l.width = l.height = s.radius * 1.3; l.lookAt(s.center); l.visible = !!c.on; l.intensity = c.int; l.color.set(c.color); }
+  markLights();
+}
+
+/* =========================================================
+   SELECTION OVERLAY (edges drawn after the path traced frame)
+   ========================================================= */
+let selObj = null;
+function selOverlay() {
+  if (selObj) { overlay.remove(selObj); selObj.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); }); selObj = null; }
+  const p = ST.parts.find(x => x.id === ST.sel); if (!p || !p.visible) return;
+  const g = new THREE.Group(); g.matrixAutoUpdate = false;
+  const occ = new THREE.Mesh(p.mesh.geometry.clone(), new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2, side: THREE.DoubleSide })); occ.renderOrder = 0;
+  const tri = p.mesh.geometry.attributes.position.count / 3;
+  const eg = tri < 400000 ? new THREE.EdgesGeometry(p.mesh.geometry, 28) : new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+  const lines = new THREE.LineSegments(eg, new THREE.LineBasicMaterial({ color: 0xff9a2e, transparent: true, opacity: .95 })); lines.renderOrder = 1;
+  if (tri >= 400000) { p.mesh.geometry.computeBoundingBox(); const b = p.mesh.geometry.boundingBox; lines.scale.copy(b.getSize(new THREE.Vector3())); lines.position.copy(b.getCenter(new THREE.Vector3())); g.add(lines); }
+  else g.add(occ, lines);
+  g.userData.part = p; selObj = g; overlay.add(g);
+}
+function drawOverlay() {
+  if (!selObj || ST.noOverlay) return;
+  selObj.matrix.copy(selObj.userData.part.mesh.matrixWorld); selObj.matrixWorldNeedsUpdate = true;
+  const a = renderer.autoClear, tm = renderer.toneMapping; renderer.autoClear = false; renderer.toneMapping = THREE.NoToneMapping; renderer.clearDepth(); renderer.render(overlay, camera); renderer.autoClear = a; renderer.toneMapping = tm;
+}
+function select(id, openMat) {
+  ST.sel = id; const p = ST.parts.find(x => x.id === id); if (p) ST.curMat = p.matKey;
+  selOverlay(); if (openMat) { ST.ptab = 'mat'; showProj(true); } renderProj();
+  if (p) status(`선택: ${p.name} — 소재 "${ST.mats[p.matKey]?.name}"`);
+}
+
+/* =========================================================
+   IMPORT — K·Rhino .k3d.json, STEP, OBJ, STL, 3DM, glTF/GLB, .kshot.json projects
+   ========================================================= */
+const baseName = n => n.replace(/\.(k3d\.json|kshot\.json|json|obj|stl|glb|gltf|step|stp|3dm)$/i, '');
+function renderColorOf(o, L) { const c = new THREE.Color(o.color || (L && L.color) || '#cfcfcf'); return (c.r + c.g + c.b < .2) ? '#cfcfcf' : '#' + c.getHexString(); }
+function defFromK3D(o, L) {
+  const name = o.mat || 'Default', mo = o.mo || {};
+  const d = presetDef(name, {});
+  Object.assign(d, mo);
+  d.color = mo.color || o.matColor || (MATS[name] && MATS[name].color) || renderColorOf(o, L);
+  if (!mo.patColor && !(MATS[name] && MATS[name].patColor)) d.patColor = '#' + new THREE.Color(d.color).multiplyScalar(.55).getHexString();
+  if (name === 'Default') d.name = (L && L.name ? L.name + ' · ' : '') + '기본';
+  else if (o.mo && Object.keys(o.mo).length) d.name = (KO_NAME[name] || name) + ' (수정)';
+  d.type = inferType(d); return d;
+}
+async function importK3D(text, label, info = {}) {
+  const d = typeof text === 'string' ? JSON.parse(text) : text; if (!d.objs || !d.layers) throw new Error('K·Rhino 문서가 아닙니다');
+  const layers = new Map(d.layers.map(l => [l.id, l])), q = ST.quality;
+  const objs = d.objs.map(o => (o.type === 'brep' && o.pos) ? { ...o, type: 'mesh' } : o).filter(o => !o.hidden && ['mesh', 'subd', 'brep'].includes(o.type) && (layers.get(o.layer)?.visible !== false));
+  if (!objs.length) throw new Error('렌더링할 서피스·솔리드·SubD·메시가 없습니다 (커브만 있는 문서)');
+  if (objs.some(o => o.type === 'brep')) await loadKernel();
+  const items = []; let n = 0;
+  for (const o of objs) {
+    n++; if (n % 3 === 0) { busy(true, `모델 변환 중… ${n}/${objs.length}`, Math.round(n / objs.length * 100)); await raf(); }
+    const L = layers.get(o.layer); let geo = null;
+    try {
+      if (o.type === 'mesh') geo = geoFromArrays(o.pos, o.nrm);
+      else if (o.type === 'subd') geo = subdGeometry(o, q);
+      else { const sh = fromB64(o.b); const t = tessShape(sh, q); geo = geoFromArrays(t.pos, t.nrm); }
+    } catch (e) { console.warn('object', o.id, e); continue; }
+    const typeKo = { mesh: '메시', subd: 'SubD', brep: o.solid ? '솔리드' : '서피스' }[o.type];
+    items.push({ geo, name: o.name || `${typeKo} ${o.id}`, group: L ? L.name : '기본', closed: o.type === 'subd' ? true : o.type === 'brep' ? !!o.solid : !!o.closed, def: defFromK3D(o, L) });
+  }
+  busy(false);
+  setModel(items, { name: d.name && d.name !== 'Untitled' ? d.name : label, format: 'K·Rhino', up: 'Z', unit: 'mm', source: { kind: 'k3d', text: typeof text === 'string' ? text : JSON.stringify(text) }, ...info }, info.opts || {});
+}
+function defFromThree(m, fallback) {
+  const d = baseDef(); if (!m) return d; d.name = m.name || fallback || '기본';
+  if (m.color) d.color = '#' + m.color.getHexString();
+  for (const k of ['roughness', 'metalness', 'transmission', 'ior', 'clearcoat', 'clearcoatRoughness', 'sheen', 'sheenRoughness', 'iridescence', 'emissiveIntensity']) if (typeof m[k] === 'number') d[k] = m[k];
+  if (typeof m.thickness === 'number' && m.thickness > 0) d.thickness = m.thickness;
+  if (typeof m.shininess === 'number' && m.roughness === undefined) d.roughness = clamp(1 - Math.sqrt(m.shininess / 100), .02, 1);
+  if (m.emissive && (m.emissive.r + m.emissive.g + m.emissive.b) > 0) { d.emissive = '#' + m.emissive.getHexString(); if (!d.emissiveIntensity) d.emissiveIntensity = 1; } else d.emissiveIntensity = 0;
+  if (m.opacity < 1 && m.transparent) d.opacity = m.opacity;
+  if (m.map && m.map.image) { try { const im = m.map.image, s = Math.min(1, 1024 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, im.width * s | 0); cv.height = Math.max(1, im.height * s | 0); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); d.tex = { url: cv.toDataURL('image/jpeg', .9), scale: 50, rot: 0 }; d.mapping = 'uv'; d.uvRepeat = 1; } catch (e) { } }
+  d.type = inferType(d); return d;
+}
+function itemsFromObject(root, defaultGroup, nameOf, groupOf) {
+  root.updateMatrixWorld(true); const items = [];
+  root.traverse(o => { if (!o.isMesh || !o.geometry) return; const g = o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    items.push({ geo: g, name: (nameOf && nameOf(o)) || o.name || o.parent?.name || '부품', group: (groupOf && groupOf(o)) || defaultGroup, closed: true, def: defFromThree(mats[0], o.name) }); });
+  return items;
+}
+async function importFile(file) {
+  const nm = file.name, low = nm.toLowerCase(), ext = low.split('.').pop();
+  try {
+    busy(true, `${nm} 불러오는 중…`);
+    if (ext === 'json' || ext === 'k3d') {
+      const text = await file.text(); const d = JSON.parse(text);
+      if (d.app === 'K-Shot') { await openProject(d); return; }
+      if (d.objs && d.layers) { await importK3D(d, baseName(nm), { file: nm }); return; }
+      throw new Error('알 수 없는 JSON 형식입니다');
+    }
+    if (ext === 'obj') { const g = new OBJLoader().parse(await file.text()); setModel(itemsFromObject(g, 'OBJ').map(i => ({ ...i, closed: false })), { name: baseName(nm), format: 'OBJ', up: 'Y', unit: 'mm' }); }
+    else if (ext === 'stl') { const geo = new STLLoader().parse(await file.arrayBuffer()); setModel([{ geo, name: baseName(nm), group: 'STL', closed: true, def: baseDef() }], { name: baseName(nm), format: 'STL', up: 'Z', unit: 'mm' }); }
+    else if (ext === 'glb' || ext === 'gltf') { const g = await new GLTFLoader().parseAsync(await file.arrayBuffer(), ''); setModel(itemsFromObject(g.scene, 'glTF'), { name: baseName(nm), format: 'glTF', up: 'Y', unit: 'm' }); }
+    else if (ext === 'step' || ext === 'stp') { const text = await file.text(); await importSTEP(text, baseName(nm)); }
+    else if (ext === '3dm') {
+      busy(true, 'Rhino 3DM 라이브러리(rhino3dm) 불러오는 중…');
+      const ld = new Rhino3dmLoader(); ld.setLibraryPath('https://cdn.jsdelivr.net/npm/rhino3dm@8.32.1/');
+      const buf = await file.arrayBuffer(); const obj = await new Promise((res, rej) => ld.parse(buf, res, rej));
+      const layers = obj.userData?.layers || [];
+      setModel(itemsFromObject(obj, '3DM', o => o.userData?.attributes?.name, o => layers[o.userData?.attributes?.layerIndex]?.name), { name: baseName(nm), format: 'Rhino 3DM', up: 'Z', unit: 'mm' });
+    }
+    else throw new Error('지원하지 않는 형식: .' + ext);
+  } catch (e) { console.error(e); toast('불러오기 실패: ' + (e.message || e), 5000); }
+  finally { busy(false); }
+}
+async function importSTEP(text, name, opts = {}) {
+  await loadKernel(); busy(true, 'STEP 변환 중…');
+  await raf(); const shapes = stepShapes(text), items = [];
+  shapes.forEach((s, i) => { const t = tessShape(s, ST.quality); items.push({ geo: geoFromArrays(t.pos, t.nrm), name: `솔리드 ${i + 1}`, group: 'STEP', closed: true, def: baseDef() }); });
+  setModel(items, { name, format: 'STEP', up: 'Z', unit: 'mm', source: { kind: 'step', text } }, opts);
+}
+/* re-tessellate with another mesh quality, keeping material assignments */
+async function retessellate() {
+  const src = ST.model?.source; if (!src) return toast('이 형식은 메시 품질을 다시 계산할 수 없습니다.');
+  const keep = { mats: JSON.parse(JSON.stringify(ST.mats)), parts: ST.parts.map(p => ({ matKey: p.matKey, visible: p.visible, name: p.name })), nextMat: ST.nextMat, up: ST.up, unit: ST.unit, model: ST.model };
+  try {
+    if (src.kind === 'k3d') await importK3D(src.text, ST.model.name, { opts: { keepCamera: true } });
+    else await importSTEP(src.text, ST.model.name, { keepCamera: true });
+  } catch (e) { return toast('다시 계산 실패: ' + e.message); }
+  if (ST.parts.length === keep.parts.length) {
+    for (const k of Object.keys(TM)) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
+    ST.mats = keep.mats; ST.nextMat = keep.nextMat;
+    ST.parts.forEach((p, i) => { p.matKey = keep.parts[i].matKey; p.visible = keep.parts[i].visible; p.mesh.visible = p.visible; p.mesh.material = matFor(p.matKey); });
+    Object.keys(ST.mats).forEach(refreshMat);
+  }
+  ST.up = keep.up; ST.unit = keep.unit; ST.model = { ...keep.model, source: ST.model.source }; applyOrientation(); renderProj(); markScene();
+}
+/* K·Rhino autosave (same site → same IndexedDB / localStorage) */
+async function readRhinoAutosave() {
+  let snap = null;
+  try {
+    snap = await new Promise(res => { let r; try { r = indexedDB.open('k-rhino'); } catch (e) { return res(null); }
+      r.onupgradeneeded = () => { try { r.transaction.abort(); } catch (e) { } };
+      r.onerror = () => res(null); r.onblocked = () => res(null);
+      r.onsuccess = () => { const db = r.result; if (!db.objectStoreNames.contains('state')) { db.close(); return res(null); } const q = db.transaction('state').objectStore('state').get('autosave'); q.onsuccess = () => { res(q.result || null); db.close(); }; q.onerror = () => { res(null); db.close(); }; }; });
+  } catch (e) { }
+  try { const t = localStorage.getItem('k-rhino-autosave2'); if (t) { const l = JSON.parse(t); if (!snap || (l.savedAt || 0) > (snap.savedAt || 0)) snap = l; } } catch (e) { }
+  return snap;
+}
+async function importFromRhino() {
+  busy(true, 'K·Rhino 자동 저장 확인 중…');
+  const snap = await readRhinoAutosave();
+  if (!snap || !snap.doc) { busy(false); return showModal('K·Rhino 최근 작업', `<p>이 브라우저에서 K·Rhino의 자동 저장 기록을 찾지 못했습니다.</p><p class="note">같은 브라우저에서 <b>kyuil71.github.io/programs/3d-modeling</b>을 열어 모델링하면 작업이 자동 저장되고, 여기서 바로 불러올 수 있습니다.<br>다른 PC에서 작업했다면 K·Rhino에서 <b>파일 ▸ Save</b>로 <code>.k3d.json</code>을 저장한 뒤 [가져오기]로 여세요.</p>`, [['K·Rhino 열기', () => window.open('../3d-modeling/', '_blank')], ['닫기', closeModal, 'pri']]); }
+  try { const when = snap.savedAt ? new Date(snap.savedAt).toLocaleString('ko-KR') : ''; await importK3D(snap.doc, 'K·Rhino 최근 작업', { savedAt: snap.savedAt }); if (when) toast(`K·Rhino 최근 작업을 불러왔습니다 (${when} 저장)`); }
+  catch (e) { toast('K·Rhino 작업을 불러오지 못했습니다: ' + e.message, 5000); }
+  finally { busy(false); }
+}
+
+/* ---------- demo model (Bluetooth speaker, Y-up, mm) ---------- */
+function lathe(pts, seg = 128) { return new THREE.LatheGeometry(pts.map(([x, y]) => new THREE.Vector2(x, y)), seg); }
+function roundedProfile(r, y0, y1, f, cap) { const pts = []; if (cap === 'bottom') { pts.push([0, y0]); for (let i = 0; i <= 8; i++) { const a = -Math.PI / 2 + i / 8 * Math.PI / 2; pts.push([r - f + Math.cos(a) * f, y0 + f + Math.sin(a) * f]); } pts.push([r, y1]); pts.push([r - 2, y1]); pts.push([0, y1]); }
+  else { pts.push([0, y0]); pts.push([r, y0]); for (let i = 0; i <= 8; i++) { const a = i / 8 * Math.PI / 2; pts.push([r - f + Math.cos(a) * f, y1 - f + Math.sin(a) * f]); } pts.push([0, y1]); } return pts; }
+function demoModel() {
+  const items = [], add = (geo, name, group, mat, over = {}, closed = true) => items.push({ geo, name, group, closed, def: presetDef(mat, over) });
+  add(lathe(roundedProfile(46, 0, 14, 9, 'bottom')), '하단 베이스', '바디', 'Soft-touch', { color: '#2f3237' });
+  add(new THREE.CylinderGeometry(45.6, 45.6, 104, 160, 1, true).translate(0, 66, 0), '패브릭 그릴', '바디', 'Knit Fabric', { color: '#8d97a3', patColor: '#66707c', patScale: 9, patDepth: .6 }, false);
+  add(lathe(roundedProfile(46, 118, 128, 6, 'top')), '상단 캡', '상단', 'Anodized Aluminum', { color: '#c6c9ce' });
+  add(new THREE.TorusGeometry(31, 1.3, 24, 160).rotateX(Math.PI / 2).translate(0, 128.2, 0), 'LED 링', '상단', 'LED Emissive', { color: '#d9f3ff', emissive: '#7fd6ff', emissiveIntensity: 5 });
+  [[-12, '#2b2e33'], [0, '#2b2e33'], [12, '#2b2e33']].forEach(([x, c], i) => add(new THREE.CylinderGeometry(4.2, 4.6, 2.2, 48).translate(x, 129.1, 0), ['볼륨 -', '재생', '볼륨 +'][i], '버튼', 'TPU Matte', { color: c }));
+  add(new THREE.CylinderGeometry(3, 3, 1.4, 6, 1).rotateX(Math.PI / 2).translate(0, 8, 45.4), '전원 표시등', '바디', 'LED Warm');
+  setModel(items, { name: '데모 · 블루투스 스피커', format: '데모', up: 'Y', unit: 'mm' });
+}
+
+/* =========================================================
+   UNDO (materials, assignments, visibility)
+   ========================================================= */
+let _lastUndo = 0;
+function snapState() { return { mats: JSON.parse(JSON.stringify(ST.mats)), nextMat: ST.nextMat, parts: ST.parts.map(p => [p.id, p.matKey, p.visible]) }; }
+function pushUndo(coalesce) { const now = performance.now(); if (coalesce && now - _lastUndo < 900) { _lastUndo = now; return; } _lastUndo = now; ST.undo.push(snapState()); if (ST.undo.length > 80) ST.undo.shift(); ST.redo = []; }
+function restoreState(s) {
+  for (const k of Object.keys(TM)) if (!s.mats[k]) { disposeTex(TM[k]); TM[k].dispose(); delete TM[k]; }
+  ST.mats = JSON.parse(JSON.stringify(s.mats)); ST.nextMat = s.nextMat;
+  const m = new Map(s.parts.map(([id, k, v]) => [id, [k, v]])); for (const p of ST.parts) { const r = m.get(p.id); if (!r) continue; p.matKey = r[0]; p.visible = r[1]; p.mesh.visible = r[1]; p.mesh.material = matFor(r[0]); }
+  Object.keys(ST.mats).forEach(refreshMat); selOverlay(); markScene(); renderProj(); scheduleSave();
+}
+function undo() { if (!ST.undo.length) return toast('더 이상 취소할 작업이 없습니다.'); ST.redo.push(snapState()); restoreState(ST.undo.pop()); toast('실행 취소'); }
+function redo() { if (!ST.redo.length) return; ST.undo.push(snapState()); restoreState(ST.redo.pop()); toast('다시 실행'); }
+
+/* =========================================================
+   MATERIAL ASSIGNMENT (drag & drop from the library, like KeyShot)
+   ========================================================= */
+function usersOf(key) { return ST.parts.filter(p => p.matKey === key); }
+function assignDef(part, def, all) {
+  pushUndo(); const key = part.matKey, users = usersOf(key);
+  if (all || users.length === 1) { ST.mats[key] = { ...def }; refreshMat(key); }
+  else { const k = addMat(def); part.matKey = k; part.mesh.material = matFor(k); refreshMat(k); refreshMat(key); markScene(); }
+  gcMats(); ST.curMat = part.matKey; renderProj(); scheduleSave();
+  status(`"${def.name}" → ${all && users.length > 1 ? `같은 소재 부품 ${users.length}개` : part.name}`);
+}
+function assignColor(part, color) { pushUndo(); const d = ST.mats[part.matKey]; d.color = color; if (d.pattern !== 'none') d.patColor = '#' + new THREE.Color(color).multiplyScalar(.55).getHexString(); refreshMat(part.matKey); ST.curMat = part.matKey; renderProj(); scheduleSave(); status(`색상 ${color} → 소재 "${d.name}" (부품 ${usersOf(part.matKey).length}개)`); }
+function unlinkPart(part) { const users = usersOf(part.matKey); if (users.length < 2) return; pushUndo(); const d = { ...ST.mats[part.matKey], name: ST.mats[part.matKey].name + ' 사본' }; const k = addMat(d); part.matKey = k; part.mesh.material = matFor(k); refreshMat(k); ST.curMat = k; markScene(); renderProj(); scheduleSave(); toast(`"${part.name}"에 독립 소재를 만들었습니다.`); }
+function setVisible(parts, v) { pushUndo(); for (const p of parts) { p.visible = v; p.mesh.visible = v; } if (ST.sel && !v && parts.some(p => p.id === ST.sel)) ST.sel = null; selOverlay(); markScene(); renderProj(); scheduleSave(); }
+
+/* =========================================================
+   PICKING / POINTER
+   ========================================================= */
+const ray = new THREE.Raycaster();
+function pick(cx, cy) {
+  const r = canvas.getBoundingClientRect(); if (cx < r.left || cy < r.top || cx > r.right || cy > r.bottom) return null;
+  ray.setFromCamera(new THREE.Vector2((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+  const meshes = ST.parts.filter(p => p.visible).map(p => p.mesh);
+  if (bvhLib) for (const m of meshes) if (!m.geometry.boundsTree) m.geometry.boundsTree = new bvhLib.MeshBVH(m.geometry);
+  const hit = ray.intersectObjects(meshes, false)[0]; return hit ? { part: hit.object.userData.part, point: hit.point, dist: hit.distance } : null;
+}
+const PD = { x: 0, y: 0, moved: false, btn: -1 };
+canvas.addEventListener('pointerdown', e => { PD.x = e.clientX; PD.y = e.clientY; PD.moved = false; PD.btn = e.button; hideCtx(); hideMenu(); });
+canvas.addEventListener('pointermove', e => { if (PD.btn >= 0 && Math.hypot(e.clientX - PD.x, e.clientY - PD.y) > 4) PD.moved = true; });
+canvas.addEventListener('pointerup', e => {
+  const b = PD.btn; PD.btn = -1; if (PD.moved || b !== 0) return;
+  const h = pick(e.clientX, e.clientY);
+  if (ST.tool === 'focus') { if (h) { ST.cam.focus = Math.round(h.dist); ST.cam.focusSet = true; if (!ST.cam.dof) ST.cam.dof = true; applyCamProps(); toast(`초점: ${h.part.name} (${Math.round(h.dist)} mm)`); renderProj(); } setTool(null); return; }
+  select(h ? h.part.id : null);
+});
+canvas.addEventListener('dblclick', e => { const h = pick(e.clientX, e.clientY); if (h) select(h.part.id, true); });
+canvas.addEventListener('contextmenu', e => { e.preventDefault(); if (PD.moved) return; const h = pick(e.clientX, e.clientY); showCtx(e.clientX, e.clientY, h && h.part); });
+function setTool(t) { ST.tool = t; $('tb-focus').classList.toggle('on', t === 'focus'); canvas.style.cursor = t === 'focus' ? 'crosshair' : ''; const hn = $('hint'); hn.style.display = t ? 'block' : 'none'; if (t === 'focus') hn.textContent = '초점을 맞출 지점을 클릭하세요 (Esc 취소)'; }
+
+/* drag & drop: library items and files */
+let DRAG = null;
+const vpw = $('vpwrap');
+vpw.addEventListener('dragover', e => {
+  e.preventDefault(); const files = e.dataTransfer.types.includes('Files');
+  if (files) { vpw.classList.add('drop'); return; }
+  if (!DRAG) return; e.dataTransfer.dropEffect = 'copy';
+  const hn = $('hint');
+  if (DRAG.kind === 'env') { hn.style.display = 'block'; hn.textContent = `환경: ${DRAG.name}`; return; }
+  const h = pick(e.clientX, e.clientY); hn.style.display = 'block';
+  hn.textContent = h ? `${DRAG.label} → ${h.part.name}${e.shiftKey ? ` (같은 소재 ${usersOf(h.part.matKey).length}개 모두)` : ''}` : `${DRAG.label} — 부품 위에 놓으세요`;
+  if (h && ST.sel !== h.part.id) { ST.sel = h.part.id; selOverlay(); }
+});
+vpw.addEventListener('dragleave', e => { if (e.target === vpw || !vpw.contains(e.relatedTarget)) { vpw.classList.remove('drop'); $('hint').style.display = 'none'; } });
+vpw.addEventListener('drop', e => {
+  e.preventDefault(); vpw.classList.remove('drop'); $('hint').style.display = 'none';
+  if (e.dataTransfer.files && e.dataTransfer.files.length) { importFile(e.dataTransfer.files[0]); return; }
+  const it = DRAG; DRAG = null; if (!it) return; dropItem(it, e.clientX, e.clientY, e.shiftKey);
+});
+function dropItem(it, x, y, shift) {
+  if (it.kind === 'env') { setEnvFromItem(it); return; }
+  const h = x == null ? null : pick(x, y), part = h ? h.part : ST.parts.find(p => p.id === ST.sel);
+  if (!part) return toast('소재를 적용할 부품 위에 놓으세요.');
+  if (it.kind === 'mat') assignDef(part, it.def(), shift);
+  else if (it.kind === 'color') assignColor(part, it.color);
+  select(part.id);
+}
+window.addEventListener('dragover', e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
+window.addEventListener('drop', e => { if (e.dataTransfer.files?.length && !vpw.contains(e.target)) { e.preventDefault(); importFile(e.dataTransfer.files[0]); } });
+
+/* =========================================================
+   VIEWPORT LAYOUT / LOOP
+   ========================================================= */
+let _vpSize = '';
+function layoutViewport() {
+  const r = vpw.getBoundingClientRect(); let w = Math.max(50, r.width), h = Math.max(50, r.height);
+  if (ST.img.fit) { const a = ST.img.w / ST.img.h; if (w / h > a) w = h * a; else h = w / a; }
+  w = Math.floor(w); h = Math.floor(h);
+  const scale = ST.light.res === 'hidpi' ? Math.min(2, devicePixelRatio || 1) : ST.light.res;
+  const key = [w, h, scale].join(); if (key === _vpSize) return; _vpSize = key;
+  renderer.setPixelRatio(scale); renderer.setSize(w, h, true);
+  camera.aspect = w / h; camera.setFocalLength(ST.cam.focal); camera.updateProjectionMatrix(); markCam();
+}
+new ResizeObserver(() => layoutViewport()).observe(vpw);
+const HUD = $('hud'); let _hudT = 0;
+function hud() {
+  const now = performance.now(); if (now - _hudT < 200) return; _hudT = now;
+  const W = renderer.domElement.width, H = renderer.domElement.height;
+  if (ST.mode === 'pt' && pt) {
+    const s = Math.floor(pt.samples), max = ST.light.maxSamples, done = s >= max;
+    if (!done) RT.tEnd = now;
+    const t = ((RT.tEnd || now) - RT.t0) / 1000;
+    $('st-samp').textContent = done ? `완료 · ${s} 샘플` : `샘플 ${s}${max < 1e9 ? ' / ' + max : ''}`;
+    HUD.textContent = `${ST.paused ? '일시정지 · ' : ''}${s} 샘플 · ${t.toFixed(1)}초 · ${W}×${H}px`;
+  } else { $('st-samp').textContent = '미리보기'; HUD.textContent = `성능 모드 · ${W}×${H}px`; }
+}
+let RENDERING = false;
+function frame() {
+  requestAnimationFrame(frame);
+  processThumbs();
+  if (RENDERING) return;
+  if (ST.mode === 'pt' && pt) {
+    try {
+      if (RT.sceneDirty) { pt.setScene(scene, camera); RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false; resetTimer(); }
+      else {
+        if (RT.matDirty) { pt.updateMaterials(); RT.matDirty = false; }
+        if (RT.envDirty) { pt.updateEnvironment(); RT.envDirty = false; }
+        if (RT.lightDirty) { pt.updateLights(); RT.lightDirty = false; }
+        if (RT.camDirty) { pt.updateCamera(); RT.camDirty = false; }
+      }
+      pt.pausePathTracing = ST.paused || pt.samples >= ST.light.maxSamples;
+      pt.renderSample();
+    } catch (e) { console.error(e); toast('패스 트레이서 오류 — 성능 모드로 전환합니다: ' + e.message, 5000); ST.mode = 'raster'; syncToolbar(); }
+  } else {
+    RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false;
+    renderer.render(scene, camera);
+  }
+  drawOverlay(); hud();
+}
+function setMode(m) { if (m === 'pt' && !pt) return toast('이 브라우저에서는 패스 트레이서를 쓸 수 없습니다 (WebGL2 필요).'); ST.mode = m; markScene(); syncToolbar(); renderProj(); scheduleSave(); }
+function syncToolbar() {
+  $('tb-perf').classList.toggle('on', ST.mode === 'raster'); $('tb-pause').classList.toggle('on', ST.paused); $('tb-dn').classList.toggle('on', ST.img.denoise); $('tb-lock').classList.toggle('on', ST.cam.locked);
+  const m = $('st-mode'); m.textContent = ST.mode === 'pt' ? (ST.paused ? '일시정지' : '패스 트레이싱') : '성능 모드'; m.classList.toggle('pt', ST.mode === 'pt');
+  $('main').classList.contains('nolib') ? $('rb-lib').classList.remove('on') : $('rb-lib').classList.add('on');
+  $('main').classList.contains('noproj') ? $('rb-proj').classList.remove('on') : $('rb-proj').classList.add('on');
+}
+function applyImage() {
+  renderer.toneMapping = { agx: THREE.AgXToneMapping, aces: THREE.ACESFilmicToneMapping, neutral: THREE.NeutralToneMapping, linear: THREE.LinearToneMapping }[ST.img.tone] || THREE.AgXToneMapping;
+  renderer.toneMappingExposure = Math.pow(2, ST.img.ev); _vpSize = ''; layoutViewport();
+}
+
+/* =========================================================
+   FINAL RENDER (offscreen path tracer at output resolution)
+   ========================================================= */
+const RJ = { cancel: false };
+async function runRender(o) {
+  if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
+  if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  const W = o.w, H = o.h; RENDERING = true; RJ.cancel = false;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  let r2, p2; const prevBg = scene.background, t0 = performance.now(), sel = ST.sel;
+  renderModal(o, cv);
+  try {
+    r2 = new THREE.WebGLRenderer({ canvas: cv, antialias: false, alpha: true, preserveDrawingBuffer: true });
+    r2.setPixelRatio(1); r2.setSize(W, H, false); r2.outputColorSpace = THREE.SRGBColorSpace; r2.toneMapping = renderer.toneMapping; r2.toneMappingExposure = renderer.toneMappingExposure; r2.setClearColor(0, 0);
+    const cam2 = camera.clone(); cam2.aspect = W / H; cam2.setFocalLength(ST.cam.focal); cam2.updateProjectionMatrix();
+    if (o.alpha) scene.background = null;
+    p2 = new PT.WebGLPathTracer(r2);
+    p2.bounces = ST.light.bounces; p2.transmissiveBounces = ST.light.transBounces; p2.filterGlossyFactor = ST.light.filterGlossy;
+    p2.minSamples = 1; p2.renderDelay = 0; p2.fadeDuration = 0; p2.dynamicLowRes = false; p2.rasterizeScene = false; p2.textureSize.set(2048, 2048);
+    const tiles = Math.max(1, Math.ceil(Math.sqrt(W * H / (1280 * 720)))); p2.tiles.set(tiles, tiles);
+    if (o.denoise) { const dn = new PT.DenoiseMaterial({ map: null, blending: THREE.NoBlending, premultipliedAlpha: true }); dn.sigma = 4; dn.kSigma = 1; dn.threshold = .02; o._dn = dn; }
+    const prevCb = p2.renderToCanvasCallback;
+    p2.renderToCanvasCallback = (target, r, quad) => { if (o._dn && o._final) { o._dn.map = target.texture; const m = quad.material; quad.material = o._dn; quad.render(r); quad.material = m; } else prevCb(target, r, quad); };
+    $('rj-st').textContent = '장면 준비 중 (BVH 생성)…'; await raf();
+    p2.setScene(scene, cam2);
+    let last = 0;
+    while (!RJ.cancel && p2.samples < o.samples) {
+      p2.renderSample();
+      const now = performance.now();
+      if (now - last > 250) { last = now; const s = p2.samples, el = (now - t0) / 1000, eta = s > .5 ? el / s * (o.samples - s) : 0;
+        $('rj-bar').style.width = (s / o.samples * 100).toFixed(1) + '%'; $('rj-st').textContent = `${Math.floor(s)} / ${o.samples} 샘플 · ${el.toFixed(0)}초 경과${eta ? ' · 약 ' + Math.ceil(eta) + '초 남음' : ''}`; await raf(); }
+    }
+    if (RJ.cancel && p2.samples < 1) throw new Error('취소됨');
+    o._final = true; p2.pausePathTracing = true; p2.renderSample();
+    const type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
+    const blob = await new Promise(res => cv.toBlob(res, type, .95));
+    const url = URL.createObjectURL(blob), name = `${o.name}.${o.format}`, el = (performance.now() - t0) / 1000;
+    const rec = { url, name, w: W, h: H, samples: Math.floor(p2.samples), time: el, at: new Date() }; ST.renders.unshift(rec);
+    $('rj-bar').style.width = '100%'; $('rj-st').textContent = `완료 — ${rec.samples} 샘플 · ${el.toFixed(1)}초${RJ.cancel ? ' (중단됨, 현재까지 결과 저장)' : ''}`;
+    renderDone(rec);
+  } catch (e) { console.error(e); $('rj-st').textContent = '렌더 실패: ' + (e.message || e); }
+  finally {
+    if (o._dn) o._dn.dispose();
+    try { p2 && p2.dispose(); } catch (e) { }
+    try { r2 && (r2.dispose(), r2.forceContextLoss()); } catch (e) { }
+    scene.background = prevBg; RENDERING = false; ST.sel = sel; markScene();
+  }
+}
+function download(url, name) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+async function screenshot() {
+  ST.noOverlay = true; await raf(); await raf();
+  canvas.toBlob(b => { const n = `${(ST.model?.name || 'kshot').replace(/[^\w가-힣 .-]/g, '_')} 스크린샷.png`; download(URL.createObjectURL(b), n); ST.noOverlay = false; toast('스크린샷을 저장했습니다.'); }, 'image/png');
+}
+
+/* =========================================================
+   PROJECT SAVE / AUTOSAVE (IndexedDB)
+   ========================================================= */
+function projectSnapshot() {
+  return { app: 'K-Shot', version: 1, savedAt: Date.now(), model: ST.model ? { ...ST.model } : null,
+    parts: ST.parts.map(p => ({ id: p.id, name: p.name, group: p.group, closed: p.closed, matKey: p.matKey, visible: p.visible, uvMode: p.uvMode, pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null })),
+    mats: ST.mats, nextMat: ST.nextMat, nextPart: ST.nextPart, env: { ...ST.env, kind: ST.env.kind === 'user' ? 'studio' : ST.env.kind, id: ST.env.kind === 'user' ? 'startup' : ST.env.id }, light: ST.light, cam: { ...ST.cam, view: camSnapshot() }, img: ST.img, up: ST.up, unit: ST.unit, quality: ST.quality, mode: ST.mode };
+}
+async function restoreProject(s, opts = {}) {
+  clearModel();
+  Object.assign(ST.env, s.env || {}); Object.assign(ST.light, s.light || {}); Object.assign(ST.img, s.img || {}); const cv = s.cam?.view; Object.assign(ST.cam, s.cam || {}); delete ST.cam.view;
+  ST.mats = s.mats || {}; ST.nextMat = s.nextMat || 1; ST.nextPart = s.nextPart || 1; ST.up = s.up || 'Z'; ST.unit = s.unit || 'mm'; ST.quality = s.quality || 'high'; ST.model = s.model;
+  if (s.mode && (s.mode === 'raster' || pt)) ST.mode = s.mode;
+  for (const q of s.parts || []) {
+    const g = geoFromArrays(q.pos, q.nrm); if (q.uvOrig) g.setAttribute('uv', new THREE.BufferAttribute(q.uvOrig instanceof Float32Array ? q.uvOrig : new Float32Array(q.uvOrig), 2));
+    const geo = prepGeo(g); const p = { id: q.id, name: q.name, group: q.group, closed: q.closed, matKey: q.matKey, visible: q.visible !== false, uvMode: 'box' };
+    if (!ST.mats[p.matKey]) p.matKey = addMat(baseDef());
+    p.mesh = new THREE.Mesh(geo, matFor(p.matKey)); p.mesh.userData.part = p; p.mesh.visible = p.visible; orient.add(p.mesh); ST.parts.push(p);
+    if (q.uvMode === 'uv') setUVMode(p, 'uv');
+  }
+  Object.keys(ST.mats).forEach(refreshMat);
+  $('docname').textContent = ST.model ? (ST.model.name || '모델') + (ST.model.format ? ` · ${ST.model.format}` : '') : '모델 없음';
+  $('welcome').style.display = ST.parts.length ? 'none' : 'flex';
+  applyImage(); applyOrientation(); await applyEnv(); placeAux();
+  if (cv) camRestore(cv); else fitCamera(true);
+  ST.undo = []; ST.redo = []; syncToolbar(); renderProj(); renderLib();
+}
+const b64 = { enc(a) { const u8 = new Uint8Array(a.buffer, a.byteOffset, a.byteLength); let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); },
+  dec(s) { const bin = atob(s), u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); return new Float32Array(u8.buffer); } };
+function saveProjectFile() {
+  if (!ST.parts.length) return toast('저장할 모델이 없습니다.');
+  const s = projectSnapshot(); const j = { ...s, parts: s.parts.map(p => ({ ...p, pos: b64.enc(p.pos), nrm: b64.enc(p.nrm), uvOrig: p.uvOrig ? b64.enc(p.uvOrig) : null })) };
+  if (j.model && j.model.source && j.model.source.text && j.model.source.text.length > 30e6) j.model = { ...j.model, source: null };
+  const url = URL.createObjectURL(new Blob([JSON.stringify(j)], { type: 'application/json' }));
+  download(url, `${(ST.model?.name || 'project').replace(/[^\w가-힣 .-]/g, '_')}.kshot.json`); toast('프로젝트 파일을 저장했습니다 (.kshot.json).');
+}
+async function openProject(d) {
+  if (typeof d === 'string') d = JSON.parse(d);
+  if (d.app !== 'K-Shot') throw new Error('K·Shot 프로젝트 파일이 아닙니다');
+  d.parts = (d.parts || []).map(p => ({ ...p, pos: typeof p.pos === 'string' ? b64.dec(p.pos) : p.pos, nrm: typeof p.nrm === 'string' ? b64.dec(p.nrm) : p.nrm, uvOrig: typeof p.uvOrig === 'string' ? b64.dec(p.uvOrig) : p.uvOrig }));
+  await restoreProject(d); toast(`프로젝트를 열었습니다: ${d.model?.name || ''}`); scheduleSave();
+}
+const AS = { db: null, t: 0, ready: false };
+function idb() { if (AS.db) return Promise.resolve(AS.db); return new Promise((res, rej) => { try { const r = indexedDB.open('k-shot', 1); r.onupgradeneeded = () => r.result.createObjectStore('state'); r.onsuccess = () => res(AS.db = r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
+function idbPut(k, v) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); })); }
+function idbGet(k) { return idb().then(db => new Promise((res, rej) => { const q = db.transaction('state').objectStore('state').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })); }
+function scheduleSave() { if (!AS.ready) return; clearTimeout(AS.t); AS.t = setTimeout(saveNow, 1200); $('st-r').textContent = '저장 대기…'; }
+async function saveNow() { AS.t = 0; if (!AS.ready) return; try { await idbPut('autosave', projectSnapshot()); $('st-r').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch (e) { $('st-r').textContent = '자동 저장 실패'; } }
+window.addEventListener('pagehide', () => { if (AS.t) saveNow(); });
+
+/* =========================================================
+   SMALL DOM HELPERS
+   ========================================================= */
+function el(tag, attrs = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (v == null || v === false) continue; if (k === 'class') e.className = v; else if (k === 'html') e.innerHTML = v; else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k === 'style') e.style.cssText = v; else e.setAttribute(k, v === true ? '' : v); }
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(k)); return e;
+}
+const sec = (title, ...kids) => el('div', { class: 'sec' }, el('h4', {}, title), ...kids);
+const row = (label, ...c) => el('div', { class: 'row' }, el('label', {}, label), ...c);
+const note = t => el('div', { class: 'note', html: t });
+function fmtNum(v, step) { const d = step >= 1 ? 0 : step >= .1 ? 1 : 2; return (+v).toFixed(d); }
+function slider(label, get, set, o = {}) {
+  const { min = 0, max = 1, step = .01, unit = '', live = true, onEnd } = o;
+  const r = el('input', { type: 'range', min, max, step, class: 'grow' }), n = el('input', { type: 'number', min, max, step, class: 'val' });
+  const paint = () => r.style.setProperty('--p', ((r.value - min) / (max - min) * 100) + '%');
+  const sync = v => { r.value = v; n.value = fmtNum(v, step); paint(); }; sync(get());
+  r.addEventListener('input', () => { n.value = fmtNum(r.value, step); paint(); if (live) set(+r.value); });
+  r.addEventListener('change', () => { if (!live) set(+r.value); onEnd && onEnd(); });
+  n.addEventListener('change', () => { const v = clamp(+n.value, o.hardMin ?? min, o.hardMax ?? max); sync(v); set(v); onEnd && onEnd(); });
+  const rw = row(label, r, n); if (unit) rw.append(el('span', { style: 'color:var(--tx3);width:18px' }, unit)); return rw;
+}
+function colorRow(label, get, set, o = {}) {
+  const c = el('input', { type: 'color', value: get() }), t = el('input', { type: 'text', value: get(), style: 'width:78px;font-family:ui-monospace,monospace' });
+  c.addEventListener('input', () => { t.value = c.value; set(c.value); }); c.addEventListener('change', () => o.onEnd && o.onEnd());
+  t.addEventListener('change', () => { let v = t.value.trim(); if (!v.startsWith('#')) v = '#' + v; if (/^#[0-9a-f]{6}$/i.test(v)) { c.value = v; set(v); o.onEnd && o.onEnd(); } else t.value = c.value; });
+  return row(label, c, t);
+}
+function segRow(label, opts, get, set) {
+  const s = el('div', { class: 'seg' }); const draw = () => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(get())));
+  for (const [v, l] of opts) s.append(el('button', { 'data-v': v, onclick: () => { set(v); draw(); } }, l)); draw();
+  return label ? row(label, s) : s;
+}
+function checkRow(label, get, set, text = '') { const c = el('input', { type: 'checkbox' }); c.checked = !!get(); c.addEventListener('change', () => set(c.checked)); return row(label, el('label', { style: 'display:flex;align-items:center;gap:6px;cursor:pointer' }, c, text)); }
+function selectRow(label, opts, get, set) { const s = el('select', { class: 'grow' }); for (const [v, l] of opts) s.append(el('option', { value: v }, l)); s.value = get(); s.addEventListener('change', () => set(s.value)); return row(label, s); }
+
+/* =========================================================
+   MATERIAL THUMBNAILS (small raster renderer — shader ball in the startup studio)
+   ========================================================= */
+const TH = { r: null, q: [], map: new Map(), wait: new Map() };
+function thumbKey(d) { const { name, preset, ...r } = d; return JSON.stringify(r); }
+function thumbURL(d, cb) { const k = thumbKey(d); if (TH.map.has(k)) return cb(TH.map.get(k)); if (TH.wait.has(k)) return TH.wait.get(k).push(cb); TH.wait.set(k, [cb]); TH.q.push([k, { ...d }]); }
+function processThumbs() {
+  if (!TH.q.length) return;
+  try {
+    if (!TH.r) {
+      const r = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true }); r.setSize(120, 120); r.setPixelRatio(1); r.toneMapping = THREE.AgXToneMapping; r.outputColorSpace = THREE.SRGBColorSpace;
+      const sc = new THREE.Scene(); sc.environment = studioTexture(studioById('startup'), 512); sc.background = new THREE.Color('#2b2b2e');
+      const cam = new THREE.PerspectiveCamera(26, 1, 1, 1000); cam.position.set(0, 18, 150); cam.lookAt(0, 0, 0);
+      const g = prepGeo(new THREE.SphereGeometry(30, 64, 40)); const ball = new THREE.Mesh(g, new THREE.MeshPhysicalMaterial()); sc.add(ball);
+      const ck = document.createElement('canvas'); ck.width = ck.height = 64; const cg = ck.getContext('2d'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { cg.fillStyle = (x + y) % 2 ? '#3d3d42' : '#26262a'; cg.fillRect(x * 8, y * 8, 8, 8); }
+      const ct = new THREE.CanvasTexture(ck); ct.colorSpace = THREE.SRGBColorSpace; const back = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ map: ct })); back.position.z = -60; sc.add(back);
+      TH.r = { r, sc, cam, ball };
+    }
+    const T = TH.r, t0 = performance.now();
+    while (TH.q.length && performance.now() - t0 < 14) {
+      const [k, d] = TH.q.shift(); const m = new THREE.MeshPhysicalMaterial(); applyDef(m, d, false); if (d.transmission > 0 && !d.thin) m.thickness = 20;
+      T.ball.material = m; T.r.render(T.sc, T.cam); const url = T.r.domElement.toDataURL('image/jpeg', .9); disposeTex(m); m.dispose();
+      TH.map.set(k, url); (TH.wait.get(k) || []).forEach(cb => cb(url)); TH.wait.delete(k);
+    }
+  } catch (e) { console.warn('thumb', e); TH.q.length = 0; }
+}
+function thumbInto(node, d) { node.style.background = `radial-gradient(circle at 35% 30%, #fff8, ${d.color} 45%, #0008)`; thumbURL(d, url => { node.style.background = `#202022 url(${url}) center/cover`; }); }
+function thumbInvalidate() { if (ST.ptab === 'mat') { clearTimeout(thumbInvalidate.t); thumbInvalidate.t = setTimeout(() => { document.querySelectorAll('[data-thumbkey]').forEach(n => { const d = ST.mats[n.dataset.thumbkey]; if (d) thumbInto(n, d); }); }, 120); } }
+
+/* =========================================================
+   LIBRARY PANEL
+   ========================================================= */
+const COLORS = [
+  ['화이트 · 그레이', [['퓨어 화이트', '#f7f7f5'], ['클라우드 화이트', '#eeece6'], ['웜 그레이', '#c9c4bb'], ['라이트 그레이', '#c8cacd'], ['미드 그레이', '#8e9196'], ['차콜', '#45484d'], ['그래파이트', '#2c2e32'], ['미드나잇 블랙', '#121315']]],
+  ['뉴트럴 · 어스', [['아이보리', '#f1e9d8'], ['샌드 베이지', '#d9c6a5'], ['토프', '#9b8b78'], ['모카', '#6f5646'], ['올리브', '#6f7452'], ['세이지', '#a5b096'], ['테라코타', '#c56a4a'], ['코냑', '#8c4f2b']]],
+  ['쿨 톤', [['아이스 블루', '#cfe0ee'], ['스카이', '#7fb2e5'], ['코발트', '#2f5fb3'], ['네이비', '#1f2c4d'], ['민트', '#a8dcc8'], ['틸', '#2f8a86'], ['포레스트', '#2f4f3e'], ['라벤더', '#b6a8dc']]],
+  ['웜 · 비비드', [['선플라워', '#f2c230'], ['탠저린', '#f27a2a'], ['코랄', '#f2735e'], ['레드', '#d0262f'], ['버건디', '#6e1f2b'], ['핑크', '#ef9ab3'], ['마젠타', '#c22a7a'], ['라임', '#a7d03c']]],
+  ['파스텔', [['파스텔 피치', '#f6c9b4'], ['파스텔 핑크', '#f3c6d3'], ['파스텔 라일락', '#d9cdee'], ['파스텔 블루', '#c4d8f0'], ['파스텔 민트', '#c5ead9'], ['파스텔 레몬', '#f4ecb0'], ['버터', '#f3e2a9'], ['블러시', '#e8c4c0']]],
+  ['메탈 톤', [['실버', '#c9ccd1'], ['샴페인 골드', '#d8c39a'], ['골드', '#e5b85c'], ['로즈 골드', '#e7a98f'], ['브론즈', '#a6744a'], ['코퍼', '#d08a5c'], ['티타늄', '#a7a49e'], ['건메탈', '#4a4d52']]],
+];
+const ENV_CATS = [['studio', '내장 스튜디오'], ['ph:studio', '온라인 · 스튜디오'], ['ph:indoor', '온라인 · 실내'], ['ph:outdoor', '온라인 · 실외'], ['ph:skies', '온라인 · 하늘'], ['user', '내 HDRI']];
+const LIB = { tab: 'mat', cat: { mat: '전체', color: '전체', env: 'studio', mine: '전체' }, q: '' };
+function libEntries() {
+  const t = LIB.tab;
+  if (t === 'mat') return MAT_LIB.flatMap(([cat, l]) => l.map(([n]) => ({ kind: 'mat', cat, id: n, label: KO_NAME[n] || n, sub: n, def: () => presetDef(n) })));
+  if (t === 'mine') return myLib().map((m, i) => ({ kind: 'mat', cat: '내 소재', id: 'my' + i, idx: i, label: m.def.name, def: () => ({ ...m.def }) }));
+  if (t === 'color') return COLORS.flatMap(([cat, l]) => l.map(([n, c]) => ({ kind: 'color', cat, id: c, label: n, sub: c, color: c })));
+  if (t === 'env') {
+    const c = LIB.cat.env;
+    if (c === 'studio') return STUDIOS.map(s => ({ kind: 'env', cat: c, id: s.id, label: s.name, name: s.name, src: 'studio', thumb: studioThumb(s.id) }));
+    if (c === 'user') return ENV.user.map(u => ({ kind: 'env', cat: c, id: u.id, label: u.name, name: u.name, src: 'user', thumb: u.thumb }));
+    const list = ENV.phList?.[c.slice(3)]; if (!list) return null;
+    return list.map(a => ({ kind: 'env', cat: c, id: a.id, label: a.name, name: a.name, src: 'ph', thumb: a.thumb }));
+  }
+  return [];
+}
+function renderLib() {
+  document.querySelectorAll('#libtabs button').forEach(b => b.classList.toggle('on', b.dataset.t === LIB.tab));
+  const cats = $('libcats'); cats.innerHTML = '';
+  const t = LIB.tab, catList = t === 'mat' ? ['전체', ...MAT_LIB.map(c => c[0])] : t === 'color' ? ['전체', ...COLORS.map(c => c[0])] : t === 'env' ? ENV_CATS.map(c => c[0]) : [];
+  for (const c of catList) cats.append(el('button', { class: 'chip' + (LIB.cat[t] === c ? ' on' : ''), onclick: () => { LIB.cat[t] = c; renderLib(); } }, t === 'env' ? ENV_CATS.find(x => x[0] === c)[1] : c));
+  if (t === 'env') cats.append(el('button', { class: 'chip', onclick: () => $('hdrIn').click() }, '＋ HDRI 파일…'));
+  if (t === 'mine') cats.append(note('소재 탭에서 [내 소재에 저장]을 누르면 여기에 모입니다. 이 브라우저에 보관됩니다.'));
+  const grid = $('libgrid'); grid.innerHTML = ''; grid.classList.toggle('wide', t === 'env');
+  if (t === 'env' && LIB.cat.env.startsWith('ph:') && !ENV.phList?.[LIB.cat.env.slice(3)]) {
+    grid.append(el('div', { class: 'empty', style: 'grid-column:1/-1' }, 'Poly Haven 무료 HDRI 목록 불러오는 중…'));
+    const want = LIB.cat.env; polyHavenList(want.slice(3)).then(() => { if (LIB.tab === 'env' && LIB.cat.env === want) renderLib(); }).catch(e => { grid.innerHTML = ''; grid.append(el('div', { class: 'empty', style: 'grid-column:1/-1' }, `온라인 HDRI 목록을 불러오지 못했습니다 (${e.message}). 인터넷 연결을 확인하거나 내장 스튜디오·HDRI 파일을 사용하세요.`)); });
+    return;
+  }
+  let items = libEntries() || []; const q = LIB.q.trim().toLowerCase();
+  if (t !== 'env' && LIB.cat[t] && LIB.cat[t] !== '전체') items = items.filter(i => i.cat === LIB.cat[t]);
+  if (q) items = items.filter(i => (i.label + ' ' + (i.sub || '')).toLowerCase().includes(q));
+  if (!items.length) { grid.append(el('div', { class: 'empty', style: 'grid-column:1/-1' }, t === 'mine' ? '저장한 소재가 없습니다.' : t === 'env' && LIB.cat.env === 'user' ? 'HDR·EXR·JPG 파노라마 파일을 불러오면 여기에 표시됩니다.' : '검색 결과가 없습니다.')); return; }
+  for (const it of items) {
+    const th = el('div', { class: 'th' + (it.kind === 'color' ? ' sw' : '') });
+    if (it.kind === 'mat') thumbInto(th, it.def());
+    else if (it.kind === 'color') th.style.background = it.color;
+    else th.style.backgroundImage = `url("${it.thumb}")`;
+    if (it.kind === 'env' && it.src === 'ph') th.append(el('span', { class: 'badge' }, 'HDRI'));
+    const on = it.kind === 'env' && ST.env.kind === it.src && ST.env.id === it.id;
+    const tile = el('div', { class: 'tile' + (on ? ' on' : ''), draggable: 'true', title: it.kind === 'mat' ? `${it.label}${it.sub && it.sub !== it.label ? ' · ' + it.sub : ''}\n부품 위로 끌어다 놓거나, 부품을 선택하고 더블클릭` : it.kind === 'color' ? `${it.label} ${it.color}\n부품 위로 끌어다 놓으면 그 소재의 색이 바뀝니다` : `${it.label}\n클릭하면 환경으로 적용` }, th, el('span', {}, it.label));
+    tile.addEventListener('dragstart', e => { DRAG = it; e.dataTransfer.effectAllowed = 'copy'; e.dataTransfer.setData('text/plain', it.label); });
+    tile.addEventListener('dragend', () => { DRAG = null; $('hint').style.display = 'none'; });
+    tile.addEventListener('click', () => { grid.querySelectorAll('.tile').forEach(x => x.classList.remove('on')); tile.classList.add('on'); if (it.kind === 'env') setEnvFromItem(it); else status(`${it.label} — 부품 위로 끌어다 놓으세요 (선택한 부품에는 더블클릭으로 적용)`); });
+    tile.addEventListener('dblclick', () => { if (it.kind === 'env') return; const p = ST.parts.find(x => x.id === ST.sel); if (!p) return toast('먼저 뷰포트에서 부품을 클릭해 선택하세요.'); dropItem(it); });
+    if (t === 'mine') { tile.addEventListener('contextmenu', e => { e.preventDefault(); if (confirm(`"${it.label}"을(를) 내 소재에서 삭제할까요?`)) { const l = myLib(); l.splice(it.idx, 1); saveMyLib(l); renderLib(); } }); }
+    grid.append(tile);
+  }
+}
+$('libtabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; LIB.tab = b.dataset.t; renderLib(); });
+$('libsearch').addEventListener('input', e => { LIB.q = e.target.value; renderLib(); });
+function setEnvFromItem(it) {
+  pushUndo(); Object.assign(ST.env, { kind: it.src, id: it.id, name: it.name });
+  if (it.src === 'ph' && ST.env.bg !== 'env' && /outdoor|skies|indoor/.test(it.cat)) { ST.env.bg = 'env'; }
+  applyEnv().then(() => { renderProj(); if (LIB.tab === 'env') renderLib(); toast(`환경: ${it.name}`); });
+}
+$('hdrIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { busy(true, `${f.name} 불러오는 중…`); const tex = await loadHDRFromBuffer(await f.arrayBuffer(), f.name); const id = 'u' + Date.now(); ENV.user.push({ id, name: baseName(f.name).replace(/\.(hdr|exr|jpe?g|png|webp)$/i, ''), tex, thumb: envThumb(tex, 160) }); LIB.tab = 'env'; LIB.cat.env = 'user'; setEnvFromItem({ src: 'user', id, name: f.name, cat: 'user' }); ST.env.bg = 'env'; renderLib(); }
+  catch (err) { toast('HDRI를 읽지 못했습니다: ' + err.message); } finally { busy(false); }
+});
+
+/* =========================================================
+   PROJECT PANEL
+   ========================================================= */
+ST.ptab = 'scene';
+$('ptabs').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; ST.ptab = b.dataset.t; renderProj(); });
+function renderProj() {
+  document.querySelectorAll('#ptabs button').forEach(b => b.classList.toggle('on', b.dataset.t === ST.ptab));
+  const body = $('pbody'), st = body.scrollTop; body.innerHTML = '';
+  const f = { scene: tabScene, mat: tabMat, env: tabEnv, light: tabLight, cam: tabCam, img: tabImg }[ST.ptab]; if (f) f(body);
+  body.scrollTop = st;
+}
+/* ---------- 장면 ---------- */
+function tabScene(b) {
+  if (!ST.parts.length) { b.append(el('div', { class: 'empty', html: '모델이 없습니다.<br>[가져오기]로 K·Rhino 문서(.k3d.json)나 STEP·OBJ·STL·3DM·GLB를 여세요.' })); return; }
+  const tris = ST.parts.reduce((a, p) => a + p.mesh.geometry.attributes.position.count / 3, 0), sz = ST.box.getSize(new THREE.Vector3());
+  b.append(sec('모델',
+    row('이름', el('span', { class: 'grow' }, ST.model?.name || '-')),
+    row('형식', el('span', { class: 'grow' }, `${ST.model?.format || '-'} · 부품 ${ST.parts.length}개 · 삼각형 ${Math.round(tris).toLocaleString()}`)),
+    row('크기', el('span', { class: 'grow' }, `${sz.x.toFixed(1)} × ${sz.z.toFixed(1)} × ${sz.y.toFixed(1)} mm (폭×깊이×높이)`)),
+    segRow('위쪽 축', [['Z', 'Z-up (라이노)'], ['Y', 'Y-up']], () => ST.up, v => { ST.up = v; applyOrientation(); fitCamera(true); renderProj(); scheduleSave(); }),
+    segRow('단위', [['mm', 'mm'], ['cm', 'cm'], ['m', 'm'], ['in', 'inch']], () => ST.unit, v => { ST.unit = v; applyOrientation(); fitCamera(true); renderProj(); scheduleSave(); }),
+    ST.model?.source ? el('div', {}, segRow('메시 품질', [['normal', '보통'], ['high', '높음'], ['ultra', '최고']], () => ST.quality, v => { ST.quality = v; }), el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => retessellate() }, '이 품질로 다시 계산')), note('NURBS 곡면을 렌더용 삼각형으로 바꾸는 촘촘함입니다. 곡면 반사가 각져 보이면 [높음]·[최고]로 올리세요.')) : null));
+  const tree = el('div', { class: 'tree' }), groups = new Map(); for (const p of ST.parts) { if (!groups.has(p.group)) groups.set(p.group, []); groups.get(p.group).push(p); }
+  for (const [g, list] of groups) {
+    const allVis = list.every(p => p.visible);
+    tree.append(el('div', { class: 'tg' }, el('button', { class: 'eye' + (allVis ? '' : ' off'), style: 'border:0;background:none;color:inherit;cursor:pointer;padding:0;display:flex', title: '그룹 보이기/숨기기', onclick: () => setVisible(list, !allVis) }, eyeIcon(allVis)), g, el('span', { style: 'margin-left:auto;font-weight:400;color:var(--tx3)' }, list.length)));
+    for (const p of list) {
+      const d = ST.mats[p.matKey];
+      const n = el('div', { class: 'tn' + (ST.sel === p.id ? ' on' : '') + (p.visible ? '' : ' hid'), title: `${p.name}\n소재: ${d?.name}` },
+        el('button', { class: 'eye' + (p.visible ? '' : ' off'), title: '보이기/숨기기', onclick: e => { e.stopPropagation(); setVisible([p], !p.visible); } }, eyeIcon(p.visible)),
+        el('span', { class: 'nm' }, p.name), el('span', { class: 'sw', style: `--c:${d?.color}` }));
+      n.addEventListener('click', () => select(p.id)); n.addEventListener('dblclick', () => select(p.id, true));
+      n.addEventListener('contextmenu', e => { e.preventDefault(); select(p.id); showCtx(e.clientX, e.clientY, p); });
+      tree.append(n);
+    }
+  }
+  b.append(sec('부품', tree, el('div', { class: 'btns' },
+    el('button', { class: 'btn sm', onclick: () => setVisible(ST.parts, true) }, '모두 보이기'),
+    el('button', { class: 'btn sm', onclick: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); } }, '선택 숨기기 (H)'),
+    el('button', { class: 'btn sm', onclick: () => isolateSel() }, '선택만 보기')), note('부품을 더블클릭하면 소재 편집으로 바로 이동합니다.')));
+}
+function eyeIcon(on) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ic'); s.style.width = s.style.height = '15px'; s.innerHTML = on ? '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>' : '<path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.6M6.6 6.6C3.8 8.4 2 12 2 12s4 7 10 7c1.6 0 3-.4 4.3-1"/>'; return s; }
+function isolateSel() { const p = ST.parts.find(x => x.id === ST.sel); if (!p) return toast('먼저 부품을 선택하세요.'); pushUndo(); for (const q of ST.parts) { q.visible = q === p; q.mesh.visible = q.visible; } selOverlay(); markScene(); renderProj(); scheduleSave(); }
+/* ---------- 소재 ---------- */
+const FIELD = {
+  metalness: ['금속성', 0, 1, .01], roughness: ['거칠기', 0, 1, .01], specular: ['반사 강도', 0, 1, .01], clearcoat: ['클리어코트', 0, 1, .01], clearcoatRoughness: ['클리어코트 거칠기', 0, 1, .01],
+  transmission: ['투과', 0, 1, .01], ior: ['굴절률 (IOR)', 1, 2.5, .01], thickness: ['두께 (mm)', .1, 50, .1], sheen: ['쉰 (벨벳 광택)', 0, 1, .01], sheenRoughness: ['쉰 거칠기', 0, 1, .01],
+  iridescence: ['무지개 간섭', 0, 1, .01], anisotropy: ['이방성 (헤어라인)', 0, 1, .01], emissiveIntensity: ['발광 세기', 0, 50, .1], opacity: ['불투명도', 0, 1, .01],
+};
+let _rmT = {};
+function refreshSoon(key) { clearTimeout(_rmT[key]); _rmT[key] = setTimeout(() => { refreshMat(key); scheduleSave(); }, 50); }
+function tabMat(b) {
+  const keys = Object.keys(ST.mats);
+  if (!keys.length) { b.append(el('div', { class: 'empty', html: '모델을 불러오면 장면에서 쓰는 소재가 여기에 표시됩니다.' })); return; }
+  if (!ST.curMat || !ST.mats[ST.curMat]) ST.curMat = keys[0];
+  const grid = el('div', { class: 'mgrid' });
+  for (const k of keys) { const d = ST.mats[k], th = el('div', { class: 'th', 'data-thumbkey': k }); thumbInto(th, d);
+    const c = el('div', { class: 'mcell' + (k === ST.curMat ? ' on' : ''), title: `${d.name} · 부품 ${usersOf(k).length}개`, onclick: () => { ST.curMat = k; renderProj(); } }, th, el('span', {}, d.name)); grid.append(c); }
+  b.append(sec(`장면 소재 (${keys.length})`, grid));
+  const key = ST.curMat, d = ST.mats[key], users = usersOf(key), selP = ST.parts.find(x => x.id === ST.sel);
+  const edit = (fn, structural) => { pushUndo(true); fn(d); refreshSoon(key); if (structural) renderProj(); };
+  const th = el('div', { class: 'th', 'data-thumbkey': key }); thumbInto(th, d);
+  const nameIn = el('input', { type: 'text', value: d.name, class: 'grow' }); nameIn.addEventListener('change', () => { edit(x => x.name = nameIn.value || '소재'); renderProj(); });
+  b.append(el('div', { class: 'mhead' }, th, el('div', { class: 'grow' }, nameIn, el('div', { class: 'note', style: 'margin:0' }, `사용 부품 ${users.length}개: ${users.slice(0, 4).map(p => p.name).join(', ')}${users.length > 4 ? ' …' : ''}`),
+    el('div', { class: 'btns', style: 'margin:0' },
+      el('button', { class: 'btn sm', onclick: () => { const l = myLib(); l.unshift({ def: JSON.parse(JSON.stringify(d)) }); saveMyLib(l); toast(`"${d.name}"을(를) 내 소재에 저장했습니다.`); if (LIB.tab === 'mine') renderLib(); } }, '내 소재에 저장'),
+      selP && selP.matKey === key && users.length > 1 ? el('button', { class: 'btn sm', onclick: () => unlinkPart(selP), title: '선택한 부품만 독립된 소재로 분리합니다' }, '이 부품만 분리') : null))));
+  b.append(sec('유형', selectRow('소재 유형', Object.entries(TYPES), () => d.type, v => edit(x => { Object.assign(x, TYPE_DEF[v] || {}); x.type = v; if (v === 'emissive' && (!x.emissive || x.emissive === '#000000')) x.emissive = x.color; }, true))));
+  const fields = TYPE_FIELDS[d.type] || TYPE_FIELDS.advanced, props = sec('속성');
+  for (const f of fields) {
+    if (f === 'color') props.append(colorRow(d.type === 'glass' ? '색상 (틴트)' : '색상', () => d.color, v => edit(x => { x.color = v; }), { onEnd: () => renderProj() }));
+    else if (f === 'emissive') props.append(colorRow('발광 색', () => d.emissive || '#ffffff', v => edit(x => x.emissive = v)));
+    else if (f === 'thin') props.append(checkRow('얇은 판', () => d.thin, v => edit(x => x.thin = v), '두께 없이 한 장의 막처럼 (열린 서피스·필름)'));
+    else { const [lb, mn, mx, stp] = FIELD[f]; props.append(slider(lb, () => d[f] ?? 0, v => edit(x => x[f] = v), { min: mn, max: mx, step: stp })); }
+  }
+  if (d.type === 'glass' || d.type === 'translucent') props.append(note('유리·투명 소재는 패스 트레이싱에서 정확히 굴절됩니다. 닫힌 솔리드가 아닌 서피스에는 자동으로 [얇은 판]처럼 처리됩니다.'));
+  b.append(props);
+  const pat = sec('표면 패턴 (CMF 텍스처)',
+    selectRow('패턴', PATTERNS.map(p => [p, PAT_LABEL[p]]), () => d.pattern || 'none', v => edit(x => { x.pattern = v; if (!x.patColor) x.patColor = '#' + new THREE.Color(x.color).multiplyScalar(.55).getHexString(); }, true)));
+  if (d.pattern && d.pattern !== 'none') pat.append(
+    colorRow('패턴 색', () => d.patColor || '#555555', v => edit(x => x.patColor = v)),
+    slider('크기 (mm)', () => d.patScale, v => edit(x => x.patScale = v), { min: .2, max: 120, step: .1 }),
+    slider('회전 (°)', () => d.patRot || 0, v => edit(x => x.patRot = v), { min: 0, max: 180, step: 1 }),
+    slider('깊이 (요철)', () => d.patDepth, v => edit(x => x.patDepth = v), { min: 0, max: 2, step: .01 }));
+  b.append(pat);
+  const tex = sec('이미지 텍스처 (라벨 · 그래픽 · 결)');
+  if (d.tex && d.tex.url) {
+    const im = el('img', { src: d.tex.url, style: 'width:64px;height:64px;object-fit:cover;border-radius:6px;border:1px solid var(--bd2)' });
+    tex.append(el('div', { class: 'row' }, im, el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => pickTexture(key) }, '바꾸기'), el('button', { class: 'btn sm', onclick: () => edit(x => { x.tex = null; }, true) }, '제거'))));
+    if ((d.mapping || 'box') === 'box') tex.append(slider('타일 크기 (mm)', () => d.tex.scale || 50, v => edit(x => x.tex.scale = v), { min: 1, max: 1000, step: 1 }));
+    else tex.append(slider('반복 횟수', () => d.uvRepeat || 1, v => edit(x => x.uvRepeat = v), { min: .1, max: 50, step: .1 }));
+    tex.append(slider('회전 (°)', () => d.tex.rot || 0, v => edit(x => x.tex.rot = v), { min: 0, max: 360, step: 1 }));
+  } else tex.append(el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => pickTexture(key) }, '이미지 불러오기…')), note('색상(디퓨즈) 맵으로 입혀집니다. 패턴의 색 맵보다 우선합니다.'));
+  const hasUV = users.some(p => p.mesh.geometry.userData.uvOrig);
+  tex.append(segRow('매핑', [['box', '박스 투영 (mm)'], ['uv', 'UV (모델 원본)']], () => d.mapping || 'box', v => { if (v === 'uv' && !hasUV) return toast('이 부품들에는 원본 UV가 없습니다 (K·Rhino·STEP·STL은 박스 투영만 가능).'); edit(x => x.mapping = v); users.forEach(p => setUVMode(p, v)); renderProj(); }));
+  b.append(tex);
+}
+let _texKey = null;
+function pickTexture(key) { _texKey = key; $('texIn').click(); }
+$('texIn').addEventListener('change', async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f || !_texKey) return; const d = ST.mats[_texKey]; if (!d) return;
+  try { const url = URL.createObjectURL(f), im = await imageFromURL(url), s = Math.min(1, 2048 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, im.width * s | 0); cv.height = Math.max(1, im.height * s | 0); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height);
+    pushUndo(); d.tex = { url: cv.toDataURL(f.type === 'image/png' ? 'image/png' : 'image/jpeg', .92), scale: d.tex?.scale || 50, rot: 0 }; refreshMat(_texKey); renderProj(); scheduleSave(); } catch (err) { toast('이미지를 읽지 못했습니다.'); }
+});
+/* ---------- 환경 ---------- */
+function updateEnvProps() { const E = ST.env; scene.environmentIntensity = E.intensity; scene.environmentRotation.set(0, E.rotation * DEG, 0); if (E.bg === 'env') { scene.backgroundIntensity = E.intensity; scene.backgroundRotation.set(0, E.rotation * DEG, 0); scene.backgroundBlurriness = E.blur; } markEnv(); scheduleSave(); }
+function tabEnv(b) {
+  const E = ST.env, thumb = E.kind === 'studio' ? studioThumb(E.id) : E.kind === 'user' ? ENV.user.find(u => u.id === E.id)?.thumb : ENV.phList ? Object.values(ENV.phList).flat().find(a => a.id === E.id)?.thumb : '';
+  b.append(sec('환경 (HDRI)',
+    el('div', { style: `height:96px;border-radius:8px;background:#202022 url("${thumb || ''}") center/cover;margin-bottom:6px;border:1px solid var(--bd2)` }),
+    row('현재', el('b', { class: 'grow' }, E.name || E.id)),
+    el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => { LIB.tab = 'env'; showLib(true); renderLib(); } }, '라이브러리에서 고르기'), el('button', { class: 'btn sm', onclick: () => $('hdrIn').click() }, 'HDRI 파일 불러오기…')),
+    E.kind === 'ph' ? segRow('해상도', [['1k', '1K'], ['2k', '2K'], ['4k', '4K']], () => E.res || '1k', v => { E.res = v; applyEnv().then(renderProj); }) : null,
+    slider('밝기', () => E.intensity, v => { E.intensity = v; updateEnvProps(); }, { min: 0, max: 4, step: .01 }),
+    slider('회전 (°)', () => E.rotation, v => { E.rotation = v; updateEnvProps(); }, { min: -180, max: 180, step: 1 }),
+    note('반사 하이라이트가 원하는 위치에 오도록 환경을 회전하세요. 온라인 HDRI는 Poly Haven(CC0)에서 내려받습니다.')));
+  const bg = sec('배경', segRow(null, [['env', '환경'], ['color', '색상'], ['gradient', '그라디언트'], ['transparent', '투명']], () => E.bg, v => { E.bg = v; applyEnv(); renderProj(); }));
+  if (E.bg === 'env') bg.append(slider('배경 흐림', () => E.blur, v => { E.blur = v; updateEnvProps(); }, { min: 0, max: 1, step: .01 }));
+  if (E.bg === 'color') bg.append(colorRow('배경 색', () => E.bgColor, v => { E.bgColor = v; applyEnv(); }));
+  if (E.bg === 'gradient') bg.append(colorRow('위 색', () => E.bgTop, v => { E.bgTop = v; applyEnv(); }), colorRow('아래 색', () => E.bgBottom, v => { E.bgBottom = v; applyEnv(); }));
+  if (E.bg === 'transparent') bg.append(note('PNG로 렌더하면 배경이 투명하게 저장됩니다 (렌더 창에서 [투명 배경] 선택).'));
+  b.append(bg);
+  const gr = sec('바닥', segRow(null, [['contact', '접지 그림자'], ['floor', '반사 바닥'], ['none', '없음']], () => E.ground, v => { E.ground = v; rebuildGround(); renderProj(); scheduleSave(); }));
+  if (E.ground === 'contact') gr.append(
+    slider('그림자 농도', () => E.shadowOpacity, v => { E.shadowOpacity = v; const m = groundG.children[0]?.material; if (m) { m.opacity = v; markMats(); } scheduleSave(); }, { min: 0, max: 1, step: .01 }),
+    slider('부드러움', () => E.shadowSoft, v => { E.shadowSoft = v; }, { min: 0, max: 1, step: .01, onEnd: () => { rebuildGround(); scheduleSave(); } }));
+  if (E.ground === 'floor') gr.append(
+    colorRow('바닥 색', () => E.floorColor, v => { E.floorColor = v; const m = groundG.children[0]?.material; if (m) { m.color.set(v); markMats(); } }, { onEnd: scheduleSave }),
+    slider('바닥 거칠기', () => E.floorRough, v => { E.floorRough = v; const m = groundG.children[0]?.material; if (m) { m.roughness = v; markMats(); } }, { min: 0, max: 1, step: .01, onEnd: scheduleSave }),
+    slider('가장자리 페이드', () => E.floorFade, v => { E.floorFade = v; }, { min: .05, max: .95, step: .01, onEnd: () => { rebuildGround(); scheduleSave(); } }),
+    note('실제 바닥면이라 그림자와 반사가 광선 추적으로 정확히 계산됩니다. 거칠기를 낮추면 거울 같은 반사 바닥이 됩니다.'));
+  b.append(gr);
+}
+/* ---------- 조명 ---------- */
+const LPRESET = { perf: ['성능', 3, 4, .6], basic: ['기본', 5, 8, .4], product: ['제품', 8, 12, .25], interior: ['실내', 12, 8, .3], jewelry: ['보석', 16, 30, .05] };
+function applyLightSettings() { if (pt) { pt.bounces = ST.light.bounces; pt.transmissiveBounces = ST.light.transBounces; pt.filterGlossyFactor = ST.light.filterGlossy; pt.reset(); } resetTimer(); }
+function tabLight(b) {
+  const L = ST.light;
+  b.append(sec('조명 프리셋', el('div', { class: 'btns' }, ...Object.entries(LPRESET).map(([k, [n, bo, tr, fg]]) => el('button', { class: 'btn sm' + (L.preset === k ? ' pri' : ''), onclick: () => { Object.assign(L, { preset: k, bounces: bo, transBounces: tr, filterGlossy: fg }); applyLightSettings(); renderProj(); scheduleSave(); } }, n))),
+    note('제품: 일반 제품 렌더 · 실내: 간접광이 많은 장면 · 보석: 유리·보석처럼 투과·굴절이 많은 소재')));
+  b.append(sec('광선 추적',
+    slider('반사 횟수', () => L.bounces, v => { L.bounces = v; L.preset = ''; applyLightSettings(); }, { min: 1, max: 24, step: 1, onEnd: scheduleSave }),
+    slider('투과 횟수', () => L.transBounces, v => { L.transBounces = v; L.preset = ''; applyLightSettings(); }, { min: 1, max: 40, step: 1, onEnd: scheduleSave }),
+    slider('노이즈 억제', () => L.filterGlossy, v => { L.filterGlossy = v; applyLightSettings(); }, { min: 0, max: 1, step: .01, onEnd: scheduleSave }),
+    selectRow('뷰포트 최대 샘플', [[256, '256'], [512, '512'], [1024, '1024'], [2048, '2048'], [4096, '4096'], [1e9, '무제한']], () => L.maxSamples, v => { L.maxSamples = +v; scheduleSave(); }),
+    segRow('뷰포트 해상도', [[.5, '50%'], [.75, '75%'], [1, '100%'], ['hidpi', '고해상도']], () => L.res, v => { L.res = v === 'hidpi' ? v : +v; _vpSize = ''; layoutViewport(); scheduleSave(); }),
+    segRow('렌더 방식', [['pt', '패스 트레이싱'], ['raster', '성능 모드 (빠른 미리보기)']], () => ST.mode, v => setMode(v)),
+    note('노이즈 억제를 높이면 거친 반사의 반점(파이어플라이)이 줄어듭니다. 화면이 느리면 뷰포트 해상도를 낮추세요 — 최종 렌더 품질에는 영향이 없습니다.')));
+  const aux = sec('보조 조명 (에어리어 라이트)');
+  for (const [k, n] of [['key', '키 라이트'], ['fill', '필 라이트'], ['rim', '림 라이트']]) {
+    const c = L[k];
+    aux.append(checkRow(n, () => c.on, v => { c.on = v; placeAux(); renderProj(); scheduleSave(); }, ''));
+    if (c.on) aux.append(slider('　세기', () => c.int, v => { c.int = v; AUX[k].intensity = v; markLights(); }, { min: 0, max: 60, step: .5, onEnd: scheduleSave }), colorRow('　색', () => c.color, v => { c.color = v; AUX[k].color.set(v); markLights(); }, { onEnd: scheduleSave }));
+  }
+  aux.append(note('환경광에 더해 제품을 정면·측면·뒤에서 비추는 사각 조명입니다. 모델 크기에 맞춰 자동 배치됩니다.'));
+  b.append(aux);
+}
+/* ---------- 카메라 ---------- */
+function camSph() { const o = camera.position.clone().sub(controls.target), r = o.length(); return { r, az: Math.atan2(o.x, o.z) / DEG, el: Math.asin(clamp(o.y / r, -1, 1)) / DEG }; }
+function setCamSph(az, el, r) { const d = new THREE.Vector3(Math.sin(az * DEG) * Math.cos(el * DEG), Math.sin(el * DEG), Math.cos(az * DEG) * Math.cos(el * DEG)); camera.position.copy(controls.target).addScaledVector(d, r); camera.lookAt(controls.target); controls.update(); markCam(); }
+function tabCam(b) {
+  const C = ST.cam, list = el('div', { class: 'tree', style: 'max-height:180px' });
+  if (!C.saved.length) list.append(el('div', { class: 'empty', style: 'padding:12px' }, '저장된 카메라가 없습니다.'));
+  C.saved.forEach((c, i) => { const n = el('div', { class: 'tn' + (C.cur === i ? ' on' : ''), style: 'padding-left:10px' }, el('span', { class: 'nm' }, c.name), el('button', { class: 'eye', title: '현재 뷰로 업데이트', onclick: e => { e.stopPropagation(); C.saved[i] = { ...camSnapshot(), name: c.name }; toast(`"${c.name}" 업데이트`); scheduleSave(); } }, '⟳'), el('button', { class: 'eye', title: '삭제', onclick: e => { e.stopPropagation(); C.saved.splice(i, 1); if (C.cur === i) C.cur = -1; renderProj(); scheduleSave(); } }, '✕'));
+    n.addEventListener('click', () => { C.cur = i; camRestore(c); renderProj(); }); list.append(n); });
+  b.append(sec('카메라', list, el('div', { class: 'btns' }, el('button', { class: 'btn sm pri', onclick: () => { const name = `카메라 ${C.saved.length + 1}`; C.saved.push({ ...camSnapshot(), name }); C.cur = C.saved.length - 1; renderProj(); scheduleSave(); toast(`${name} 저장`); } }, '＋ 현재 뷰 저장'), el('button', { class: 'btn sm', onclick: () => fitCamera(false) }, '모델에 맞추기 (F)'))));
+  b.append(sec('표준 뷰', el('div', { class: 'btns' }, ...[['iso', '아이소 →'], ['iso2', '← 아이소'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위'], ['low', '로우 앵글']].map(([k, n]) => el('button', { class: 'btn sm', onclick: () => { stdView(k); renderProj(); } }, n)))));
+  const s = camSph();
+  b.append(sec('위치',
+    slider('방위각 (°)', () => Math.round(s.az), v => { const q = camSph(); setCamSph(v, q.el, q.r); }, { min: -180, max: 180, step: 1 }),
+    slider('고도 (°)', () => Math.round(s.el), v => { const q = camSph(); setCamSph(q.az, v, q.r); }, { min: -89, max: 89, step: 1 }),
+    slider('거리 (mm)', () => Math.round(s.r), v => { const q = camSph(); setCamSph(q.az, q.el, v); }, { min: Math.max(1, Math.round(modelSphere().radius * .3)), max: Math.round(modelSphere().radius * 12), step: 1 }),
+    checkRow('카메라 잠금', () => C.locked, v => { C.locked = v; controls.enabled = !v; syncToolbar(); }, '마우스로 움직이지 않음')));
+  b.append(sec('렌즈',
+    slider('초점 거리 (mm)', () => C.focal, v => { setFocal(v); }, { min: 12, max: 300, step: 1, onEnd: scheduleSave }),
+    el('div', { class: 'btns' }, ...[18, 24, 35, 50, 85, 135, 200].map(f => el('button', { class: 'btn sm', onclick: () => { setFocal(f); renderProj(); scheduleSave(); } }, f + 'mm'))),
+    note('제품 사진은 보통 50–135mm를 씁니다. 초점 거리가 길수록 원근 왜곡이 줄어듭니다.')));
+  b.append(sec('피사계 심도',
+    checkRow('사용', () => C.dof, v => { C.dof = v; applyCamProps(); renderProj(); scheduleSave(); }, '초점 밖을 흐리게'),
+    C.dof ? el('div', {},
+      slider('조리개 (F값)', () => C.fStop, v => { C.fStop = v; applyCamProps(); }, { min: .7, max: 32, step: .1, onEnd: scheduleSave }),
+      slider('초점 거리 (mm)', () => C.focus, v => { C.focus = v; C.focusSet = true; applyCamProps(); }, { min: 1, max: Math.round(modelSphere().radius * 14), step: 1, onEnd: scheduleSave }),
+      el('div', { class: 'btns' }, el('button', { class: 'btn sm', onclick: () => setTool('focus') }, '◎ 초점 선택 (뷰포트 클릭)')),
+      segRow('조리개 날', [[0, '원형'], [5, '5'], [6, '6'], [8, '8']], () => C.blades, v => { C.blades = +v; applyCamProps(); scheduleSave(); })) : null,
+    note('단위가 mm라서 실제 카메라와 같은 흐림이 나옵니다. F값이 작을수록 배경이 많이 흐려집니다.')));
+}
+controls.addEventListener('end', () => { if (ST.ptab === 'cam') renderProj(); scheduleSave(); });
+/* ---------- 이미지 ---------- */
+const RES_PRESETS = [['', '사용자 지정'], ['1280x720', 'HD 1280×720'], ['1920x1080', 'Full HD 1920×1080'], ['2560x1440', 'QHD 2560×1440'], ['3840x2160', '4K UHD 3840×2160'], ['1080x1080', '정사각 1080×1080'], ['2048x2048', '정사각 2048×2048'], ['1080x1350', '세로 4:5 1080×1350'], ['1080x1920', '세로 9:16 1080×1920'], ['3508x2480', 'A4 가로 300dpi'], ['2480x3508', 'A4 세로 300dpi']];
+function tabImg(b) {
+  const I = ST.img, cur = `${I.w}x${I.h}`;
+  const wIn = el('input', { type: 'number', value: I.w, min: 16, max: 8192, style: 'width:78px' }), hIn = el('input', { type: 'number', value: I.h, min: 16, max: 8192, style: 'width:78px' });
+  const setWH = (w, h) => { I.w = clamp(Math.round(w), 16, 8192); I.h = clamp(Math.round(h), 16, 8192); _vpSize = ''; layoutViewport(); scheduleSave(); };
+  wIn.addEventListener('change', () => { const a = I.w / I.h; setWH(+wIn.value, I.lockAspect ? +wIn.value / a : I.h); renderProj(); });
+  hIn.addEventListener('change', () => { const a = I.w / I.h; setWH(I.lockAspect ? +hIn.value * a : I.w, +hIn.value); renderProj(); });
+  b.append(sec('해상도',
+    selectRow('프리셋', RES_PRESETS, () => RES_PRESETS.some(p => p[0] === cur) ? cur : '', v => { if (!v) return; const [w, h] = v.split('x').map(Number); setWH(w, h); renderProj(); }),
+    row('크기 (px)', wIn, el('span', {}, '×'), hIn),
+    checkRow('비율 잠금', () => I.lockAspect, v => { I.lockAspect = v; }),
+    checkRow('뷰포트 비율', () => I.fit, v => { I.fit = v; _vpSize = ''; layoutViewport(); scheduleSave(); }, '뷰포트를 출력 이미지 비율에 맞춤'),
+    note('뷰포트가 출력 이미지와 같은 비율로 보여서, 보이는 그대로 렌더됩니다.')));
+  b.append(sec('색 · 톤',
+    selectRow('톤 매핑', [['agx', 'AgX (자연스러운 사진 톤)'], ['aces', 'ACES 필믹 (대비 강함)'], ['neutral', '뉴트럴 (색 정확도 우선)'], ['linear', '리니어 (보정 없음)']], () => I.tone, v => { I.tone = v; applyImage(); scheduleSave(); }),
+    slider('노출 (EV)', () => I.ev, v => { I.ev = v; renderer.toneMappingExposure = Math.pow(2, v); }, { min: -3, max: 3, step: .05, onEnd: scheduleSave }),
+    checkRow('노이즈 제거', () => I.denoise, v => { I.denoise = v; syncToolbar(); scheduleSave(); }, '뷰포트에 디노이즈 필터 적용'),
+    note('CMF 색 비교에는 [뉴트럴]이 실제 색에 가장 가깝게 보입니다.')));
+  const g = el('div', { class: 'gal' }); ST.renders.slice(0, 12).forEach(r => g.append(el('div', { class: 'g', title: `${r.name} · 클릭해서 저장`, onclick: () => download(r.url, r.name) }, el('img', { src: r.url }), el('span', {}, `${r.w}×${r.h} · ${r.time.toFixed(0)}초`))));
+  b.append(sec('렌더', el('div', { class: 'btns' }, el('button', { class: 'btn pri', onclick: () => openRenderDialog() }, '렌더… (Ctrl+P)'), el('button', { class: 'btn', onclick: () => screenshot() }, '스크린샷 (P)')), ST.renders.length ? g : note('렌더 결과는 이 세션 동안 여기에 모입니다.')));
+}
+
+/* =========================================================
+   MODALS — render, results, help
+   ========================================================= */
+function showModal(title, html, buttons = []) {
+  $('mtitle').textContent = title; const body = $('mbody'); body.innerHTML = ''; if (typeof html === 'string') body.innerHTML = html; else body.append(html);
+  const f = $('mfoot'); f.innerHTML = ''; for (const [t, fn, cls] of buttons) f.append(el('button', { class: 'btn' + (cls ? ' ' + cls : ''), onclick: fn }, t));
+  f.style.display = buttons.length ? 'flex' : 'none'; $('modal').style.display = 'flex';
+}
+function closeModal() { if (RENDERING) { RJ.cancel = true; return; } $('modal').style.display = 'none'; }
+$('mclose').onclick = closeModal; $('modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal' && !RENDERING) closeModal(); });
+const RO = { name: '', format: 'png', samples: 512, denoise: true, alpha: false, scale: 1 };
+function openRenderDialog() {
+  if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
+  if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
+  RO.name = `${(ST.model?.name || 'render').replace(/[^\w가-힣 .-]/g, '_')} ${new Date().toLocaleTimeString('ko-KR', { hour12: false }).replace(/:/g, '')}`;
+  RO.alpha = ST.env.bg === 'transparent';
+  const b = el('div', { style: 'min-width:440px' }), nameIn = el('input', { type: 'text', value: RO.name, class: 'grow' }); nameIn.addEventListener('input', () => RO.name = nameIn.value);
+  const sizeLbl = el('b', {}), upd = () => sizeLbl.textContent = `${Math.round(ST.img.w * RO.scale)} × ${Math.round(ST.img.h * RO.scale)} px`; upd();
+  b.append(sec('출력', row('파일 이름', nameIn), segRow('형식', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], () => RO.format, v => { RO.format = v; }),
+    row('해상도', sizeLbl, el('span', { style: 'color:var(--tx3)' }, '(이미지 탭에서 변경)')),
+    segRow('배율', [[.5, '×0.5'], [1, '×1'], [2, '×2']], () => RO.scale, v => { RO.scale = +v; upd(); })),
+    sec('품질', selectRow('샘플 수', [[64, '64 · 초안'], [128, '128 · 빠름'], [256, '256 · 보통'], [512, '512 · 좋음'], [1024, '1024 · 높음'], [2048, '2048 · 최고'], [4096, '4096 · 유리·보석']], () => RO.samples, v => RO.samples = +v),
+      checkRow('노이즈 제거', () => RO.denoise, v => RO.denoise = v, '마지막에 디노이즈 필터 적용'),
+      checkRow('투명 배경', () => RO.alpha, v => RO.alpha = v, '배경을 투명하게 (PNG·WebP)'),
+      note('샘플이 많을수록 노이즈가 줄고 오래 걸립니다. 렌더 중에도 [중단]을 누르면 그때까지의 결과를 저장합니다.')));
+  showModal('렌더', b, [['취소', closeModal], ['렌더 시작', () => { const w = Math.round(ST.img.w * RO.scale), h = Math.round(ST.img.h * RO.scale); if (w * h > 8192 * 8192) return toast('해상도가 너무 큽니다.'); runRender({ ...RO, name: RO.name || 'render', w, h, alpha: RO.alpha && RO.format !== 'jpg' }); }, 'pri']]);
+}
+function renderModal(o, cv) {
+  const wrap = el('div', { class: 'rprev' }); cv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; wrap.append(cv);
+  const b = el('div', { style: `width:min(860px,88vw)` }, wrap, el('div', { class: 'pbar' }, el('i', { id: 'rj-bar' })), el('div', { id: 'rj-st', class: 'note' }, '준비 중…'));
+  showModal(`렌더 중 — ${o.w}×${o.h}`, b, [['중단', () => { RJ.cancel = true; }]]);
+}
+function renderDone(rec) {
+  $('mtitle').textContent = `렌더 완료 — ${rec.w}×${rec.h}`;
+  const pv = document.querySelector('#mbody .rprev'); if (pv) { pv.innerHTML = ''; pv.append(el('img', { src: rec.url, alt: rec.name })); }
+  const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex';
+  f.append(el('span', { class: 'l' }, `${rec.name}`), el('button', { class: 'btn', onclick: () => { closeModal(); showGallery(); } }, '렌더 결과 모두 보기'), el('button', { class: 'btn', onclick: closeModal }, '닫기'), el('button', { class: 'btn pri', onclick: () => download(rec.url, rec.name) }, '다시 저장'));
+  download(rec.url, rec.name); toast(`렌더를 저장했습니다: ${rec.name}`);
+}
+function showGallery() {
+  if (!ST.renders.length) return showModal('렌더 결과', '<div class="empty">아직 렌더한 이미지가 없습니다.<br>하단의 [렌더] 버튼(Ctrl+P)으로 렌더하세요.</div>', [['닫기', closeModal]]);
+  const g = el('div', { class: 'gal', style: 'grid-template-columns:repeat(auto-fill,minmax(200px,1fr));min-width:min(820px,86vw)' });
+  ST.renders.forEach(r => g.append(el('div', { class: 'g', title: '클릭해서 저장', onclick: () => download(r.url, r.name) }, el('img', { src: r.url }), el('span', {}, `${r.name} · ${r.w}×${r.h} · ${r.samples}샘플 · ${r.time.toFixed(1)}초`))));
+  showModal('렌더 결과 (이 세션)', g, [['닫기', closeModal]]);
+}
+function showHelp() {
+  showModal('K·Shot 사용법', `<div class="help" style="max-width:640px">
+  <h3>K·Rhino → K·Shot 작업 흐름</h3>
+  <ol><li>K·Rhino(<b>../3d-modeling</b>)에서 모델링합니다. 소재를 미리 지정해 두면 그대로 넘어옵니다.</li>
+  <li>같은 브라우저라면 여기서 <b>[K·Rhino 최근 작업]</b>을 누르면 자동 저장된 모델이 바로 열립니다.<br>다른 PC라면 K·Rhino의 <b>파일 ▸ Save</b>로 <code>.k3d.json</code>을 저장하고 <b>[가져오기]</b>로 여세요. STEP·OBJ·STL도 됩니다.</li>
+  <li>라이브러리의 소재·색상을 부품 위로 <b>끌어다 놓고</b>, 환경(HDRI)을 고른 뒤, 카메라를 잡고 <b>[렌더]</b>를 누릅니다.</li></ol>
+  <h3>마우스</h3><table><tr><td>왼쪽 드래그</td><td>회전</td></tr><tr><td>가운데·오른쪽 드래그</td><td>이동</td></tr><tr><td>휠</td><td>확대/축소 (커서 위치로)</td></tr><tr><td>클릭 / 더블클릭</td><td>부품 선택 / 소재 편집</td></tr><tr><td>오른쪽 클릭</td><td>부품 메뉴</td></tr><tr><td>소재를 Shift+놓기</td><td>같은 소재를 쓰는 부품 전체에 적용</td></tr></table>
+  <h3>단축키</h3><table>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>I</kbd></td><td>가져오기</td><td><kbd>Ctrl</kbd>+<kbd>P</kbd></td><td>렌더</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd></td><td>프로젝트 저장</td><td><kbd>P</kbd></td><td>스크린샷</td></tr>
+  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Y</kbd></td><td>취소 / 다시</td><td><kbd>F</kbd></td><td>모델에 맞추기</td></tr>
+  <tr><td><kbd>M</kbd></td><td>라이브러리</td><td><kbd>Space</kbd></td><td>프로젝트</td></tr>
+  <tr><td><kbd>H</kbd> / <kbd>Shift</kbd>+<kbd>H</kbd></td><td>숨기기 / 모두 보이기</td><td><kbd>Esc</kbd></td><td>선택 해제</td></tr></table>
+  <h3>품질 팁</h3><ul><li>곡면 반사가 각지면 <b>장면 ▸ 메시 품질</b>을 [높음]·[최고]로 올리세요.</li><li>유리·투명 소재가 많으면 <b>조명 ▸ 보석</b> 프리셋을 쓰세요.</li><li>뷰포트가 느리면 툴바의 <b>성능 모드</b>나 <b>조명 ▸ 뷰포트 해상도</b>를 낮추세요. 최종 렌더 품질은 그대로입니다.</li></ul>
+  <p class="note">작업은 이 브라우저에 자동 저장되어 다음에 열 때 복원됩니다. 다른 곳으로 옮길 때는 [프로젝트 저장](.kshot.json)을 쓰세요.</p></div>`, [['닫기', closeModal, 'pri']]);
+}
+
+/* =========================================================
+   MENUS, CONTEXT MENU, COMMANDS, KEYS
+   ========================================================= */
+function showLib(on) { $('main').classList.toggle('nolib', !on); _vpSize = ''; syncToolbar(); }
+function showProj(on) { $('main').classList.toggle('noproj', !on); _vpSize = ''; syncToolbar(); }
+const CMD = {
+  import: () => $('fileIn').click(), rhino: () => importFromRhino(), demo: () => demoModel(), openproj: () => $('projIn').click(), saveproj: () => saveProjectFile(),
+  newproj: () => { if (ST.parts.length && !confirm('현재 모델을 닫고 새로 시작할까요? (자동 저장된 작업도 비워집니다)')) return; clearModel(); ST.model = null; ST.box = null; rebuildGround(); markScene(); $('docname').textContent = '모델 없음'; $('welcome').style.display = 'flex'; renderProj(); saveNow(); },
+  shot: () => screenshot(), render: () => openRenderDialog(), gallery: () => showGallery(), undo: () => undo(), redo: () => redo(),
+  pause: () => { ST.paused = !ST.paused; syncToolbar(); }, perf: () => setMode(ST.mode === 'pt' ? 'raster' : 'pt'), denoise: () => { ST.img.denoise = !ST.img.denoise; syncToolbar(); if (ST.ptab === 'img') renderProj(); },
+  fit: () => fitCamera(false), focuspick: () => setTool(ST.tool === 'focus' ? null : 'focus'), camlock: () => { ST.cam.locked = !ST.cam.locked; controls.enabled = !ST.cam.locked; syncToolbar(); if (ST.ptab === 'cam') renderProj(); },
+  togglelib: () => showLib($('main').classList.contains('nolib')), toggleproj: () => showProj($('main').classList.contains('noproj')),
+  help: () => showHelp(), hidesel: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); }, showall: () => setVisible(ST.parts, true), isolate: () => isolateSel(),
+  envhdr: () => $('hdrIn').click(), rhinoopen: () => window.open('../3d-modeling/', '_blank'),
+};
+document.addEventListener('click', e => { const b = e.target.closest('[data-cmd]'); if (b && CMD[b.dataset.cmd]) { CMD[b.dataset.cmd](); } });
+const MENUS = {
+  file: [['새로 시작', 'newproj'], ['가져오기…', 'import', 'Ctrl+I'], ['K·Rhino 최근 작업 불러오기', 'rhino'], ['K·Rhino 열기 (새 탭)', 'rhinoopen'], ['데모 모델', 'demo'], '-', ['프로젝트 열기…', 'openproj', 'Ctrl+O'], ['프로젝트 저장', 'saveproj', 'Ctrl+S'], '-', ['스크린샷', 'shot', 'P'], ['렌더…', 'render', 'Ctrl+P']],
+  edit: [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
+  env: () => [...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['온라인 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'ph:studio'; showLib(true); renderLib(); }]],
+  cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
+  render: () => [['렌더…', 'render', 'Ctrl+P'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거', 'denoise', '', ST.img.denoise]],
+  view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['스크린샷', 'shot', 'P']],
+  help: [['사용법 · 단축키', 'help'], ['K·Rhino 열기', 'rhinoopen']],
+};
+function hideMenu() { $('menu').style.display = 'none'; document.querySelectorAll('#menubar .mi').forEach(m => m.classList.remove('on')); }
+function openMenu(mi) {
+  const k = mi.dataset.menu, def = typeof MENUS[k] === 'function' ? MENUS[k]() : MENUS[k], m = $('menu'); m.innerHTML = '';
+  for (const it of def) { if (it === '-') { m.append(el('hr')); continue; } const [t, c, key, chk] = it;
+    const d = el('div', { class: 'it' + (chk === true ? ' chk' : chk === false ? ' unchk' : '') }, el('span', {}, t), key ? el('em', {}, key) : null);
+    d.addEventListener('click', () => { hideMenu(); typeof c === 'function' ? c() : CMD[c](); }); m.append(d); }
+  document.querySelectorAll('#menubar .mi').forEach(x => x.classList.toggle('on', x === mi));
+  const r = mi.getBoundingClientRect(); m.style.left = r.left + 'px'; m.style.top = r.bottom + 2 + 'px'; m.style.display = 'block';
+}
+document.querySelectorAll('#menubar .mi').forEach(mi => { mi.addEventListener('click', e => { e.stopPropagation(); $('menu').style.display === 'block' && mi.classList.contains('on') ? hideMenu() : openMenu(mi); }); mi.addEventListener('mouseenter', () => { if ($('menu').style.display === 'block') openMenu(mi); }); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#menu') && !e.target.closest('#menubar')) hideMenu(); if (!e.target.closest('#ctx')) hideCtx(); });
+function hideCtx() { $('ctx').style.display = 'none'; }
+function showCtx(x, y, p) {
+  const c = $('ctx'); c.innerHTML = ''; const add = (t, fn) => c.append(el('div', { class: 'it', onclick: () => { hideCtx(); fn(); } }, t));
+  if (p) {
+    c.append(el('div', { class: 'hd' }, `${p.name} · ${ST.mats[p.matKey]?.name}`));
+    add('소재 편집', () => select(p.id, true)); if (usersOf(p.matKey).length > 1) add('이 부품만 소재 분리', () => unlinkPart(p));
+    add('이 부품 숨기기', () => setVisible([p], false)); add('이 부품만 보기', () => { select(p.id); isolateSel(); });
+    add('여기에 초점 맞추기', () => { const h = pick(x, y); if (h) { ST.cam.focus = Math.round(h.dist); ST.cam.focusSet = true; ST.cam.dof = true; applyCamProps(); toast(`초점: ${Math.round(h.dist)} mm`); if (ST.ptab === 'cam') renderProj(); } });
+    c.append(el('hr'));
+  }
+  add('모두 보이기', () => setVisible(ST.parts, true)); add('모델에 맞추기', () => fitCamera(false)); add('스크린샷', () => screenshot());
+  c.style.display = 'block'; const r = c.getBoundingClientRect(); c.style.left = Math.min(x, innerWidth - r.width - 6) + 'px'; c.style.top = Math.min(y, innerHeight - r.height - 6) + 'px';
+}
+document.addEventListener('keydown', e => {
+  const t = e.target, typing = t && (t.tagName === 'INPUT' && !['checkbox', 'range', 'color'].includes(t.type) || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT');
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (e.key === 'Escape') { if ($('modal').style.display === 'flex') closeModal(); else if (ST.tool) setTool(null); else { hideMenu(); hideCtx(); select(null); } return; }
+  if (typing) return;
+  if (ctrl && k === 'i') { e.preventDefault(); CMD.import(); }
+  else if (ctrl && k === 'o') { e.preventDefault(); CMD.openproj(); }
+  else if (ctrl && k === 's') { e.preventDefault(); CMD.saveproj(); }
+  else if (ctrl && k === 'p') { e.preventDefault(); CMD.render(); }
+  else if (ctrl && k === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+  else if (ctrl && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); redo(); }
+  else if (ctrl) return;
+  else if (k === ' ') { e.preventDefault(); CMD.toggleproj(); }
+  else if (k === 'm') CMD.togglelib();
+  else if (k === 'p') CMD.shot();
+  else if (k === 'f') CMD.fit();
+  else if (k === 'h' && e.shiftKey) CMD.showall();
+  else if (k === 'h') CMD.hidesel();
+});
+$('fileIn').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; if (f) importFile(f); });
+$('projIn').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; try { busy(true, '프로젝트 여는 중…'); await openProject(await f.text()); } catch (err) { toast('프로젝트를 열지 못했습니다: ' + err.message, 5000); } finally { busy(false); } });
+
+/* =========================================================
+   INIT
+   ========================================================= */
+applyImage(); setFocal(ST.cam.focal); applyCamProps(); applyLightSettings(); layoutViewport();
+let restored = false;
+try { const snap = await idbGet('autosave'); if (snap && snap.parts && snap.parts.length) { await restoreProject(snap); restored = true; toast('이전 작업을 복원했습니다.'); } } catch (e) { console.warn('autosave restore', e); }
+if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').style.display = 'flex'; }
+applyLightSettings(); applyCamProps();
+AS.ready = true; renderLib(); renderProj(); syncToolbar();
+if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
+if (new URLSearchParams(location.search).get('from') === 'rhino') importFromRhino();
+window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, get pt() { return pt; } };
+frame();
+</script>
+</body>
+</html>
