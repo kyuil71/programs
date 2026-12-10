@@ -3733,8 +3733,6 @@ let _lateJob = 0;
 function fillLate() {
   clearTimeout(_lateJob);
   _lateJob = setTimeout(() => {
-    const pa = $('pp-area');
-    if (pa) { const o = getObj(+pa.dataset.id); if (o && OC) { try { const pr = brepProps(o); if ($('pp-area')) $('pp-area').value = `${fmt(pr.area)} mm²`; if ($('pp-vol')) $('pp-vol').value = `${fmt(pr.vol)} mm³`; } catch (e) { pa.value = '—'; } } }
     document.querySelectorAll('img[data-thumb]').forEach(img => { const u = matThumb(img.dataset.thumb); if (u) img.src = u; img.removeAttribute('data-thumb'); });
   }, 30);
 }
@@ -3755,7 +3753,9 @@ function updateUI() {
   else if (panel === 'display') pb.innerHTML = displayHTML(), bindDisplay();
   else if (panel === 'help') pb.innerHTML = helpHTML(), bindHelp();
   else if (panel === 'materials') pb.innerHTML = materialsHTML(), bindMaterials();
-  if (pb.querySelector('#pp-area, img[data-thumb]')) fillLate();
+  if (pb.querySelector('img[data-thumb]')) fillLate();
+  const calc = $('pp-calc');   // area / volume are computed only on request (exact integration can be slow on complex surfaces)
+  if (calc) calc.onclick = () => { calc.disabled = true; calc.textContent = '계산 중…'; setTimeout(() => { const o = getObj(+calc.dataset.id); try { if (o) brepProps(o); } catch (e) { calc.textContent = '계산 실패'; return; } updateUI(); }, 30); };
   redraw();
 }
 const row = (label, ctrl) => `<div class="prow"><label>${label}</label><div>${ctrl}</div></div>`;
@@ -3774,7 +3774,7 @@ function propsHTML() {
   const same = k => objs.every(x => x[k] === o[k]);
   let info = '';
   if (one && o.type === 'curve') info = row('Length', `<input value="${fmt(polyLen(curvePts(o)))}" disabled>`) + (o.closed ? row('Area', `<input value="${fmt(newell(ringOf(curvePts(o))).length() / 2)}" disabled>`) : '') + (o.kind !== 'poly' ? row('Control pts', `<input value="${o.pts.length}${o.deg ? ' · degree ' + o.deg : ''}" disabled>`) : '');
-  if (one && o.type === 'brep') { if (OC) { const pr = (_memo.get(o) || {}).props, wait = '계산 중…'; info = row('Faces', `<input value="${o.nf}${o.solid ? ' · closed (solid)' : ' · open'}" disabled>`) + row('Area', `<input id="pp-area" data-id="${o.id}" value="${pr ? fmt(pr.area) + ' mm²' : wait}" disabled>`) + (o.solid ? row('Volume', `<input id="pp-vol" value="${pr ? fmt(pr.vol) + ' mm³' : wait}" disabled>`) : ''); } else info = row('Kernel', `<input value="loading…" disabled>`); }
+  if (one && o.type === 'brep') { if (OC) { const pr = (_memo.get(o) || {}).props; info = row('Faces', `<input value="${o.nf}${o.solid ? ' · closed (solid)' : ' · open'}" disabled>`) + (pr ? row('Area', `<input value="${fmt(pr.area)} mm²" disabled>`) + (o.solid ? row('Volume', `<input value="${fmt(pr.vol)} mm³" disabled>`) : '') : row(o.solid ? 'Area · Volume' : 'Area', `<button id="pp-calc" data-id="${o.id}">${o.solid ? '면적·부피 계산' : '면적 계산'}</button>`)); } else info = row('Kernel', `<input value="loading…" disabled>`); }
   if (one && o.type === 'subd') info = row('Cage', `<input value="${o.v.length} vertices · ${o.f.length} faces" disabled>`) + row('Creases', `<input value="${(o.cr || []).length}" disabled>`);
   if (one && o.type === 'mesh') info = row('Area', `<input value="${fmt(meshArea(o))} mm²" disabled>`) + (o.closed ? row('Volume', `<input value="${fmt(Math.abs(signedVolume(o.pos)))} mm³" disabled>`) : '') + row('Mesh', `<input value="${o.pos.length / 9} triangles" disabled>`);
   const hasBrep = objs.some(isSurf);
