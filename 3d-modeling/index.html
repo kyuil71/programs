@@ -1589,12 +1589,13 @@ function applyMode(v) {
     for (const m of ud.lineMats) { m.color.copy(col); m.depthTest = mode !== 'xray'; }
     if (ud.pointMat) ud.pointMat.color.copy(col);
     if (ud.sprite) ud.sprite.material.color.copy(sel ? SELC : new THREE.Color(inkModes ? '#111' : wireColor(o)));
+    if (!ud.mesh && !ud.sprite && !ud.pointMat) g.children.forEach(c => { if (c.isLine) c.visible = mode !== 'rendered' || sel; });   // curves: hidden in Rendered unless selected / being picked
     if (ud.mesh) {
       ud.mesh.visible = mode !== 'wireframe';
       if (ud.mesh.visible) { const m = getMat(g, mode); ud.mesh.material = m; if (m.emissive) m.emissive.set(sel ? (mode === 'rendered' ? 0x3a3a00 : 0x5a5a00) : 0); }
       const showIso = ['wireframe', 'shaded', 'ghosted', 'xray'].includes(mode) || sel;
-      if (ud.iso) ud.iso.visible = showIso && !(mode === 'technical' || mode === 'pen') || (sel && mode !== 'technical' && mode !== 'pen');
-      if (ud.feat) ud.feat.visible = mode !== 'rendered' && mode !== 'arctic' || sel;
+      if (ud.iso) ud.iso.visible = mode !== 'rendered' && (showIso && !(mode === 'technical' || mode === 'pen') || (sel && mode !== 'technical' && mode !== 'pen'));
+      if (ud.feat) ud.feat.visible = mode !== 'rendered' && (mode !== 'arctic' || sel);   // Rendered: no lines at all (selection shows as a tint)
       ud.sil.visible = mode === 'technical' || mode === 'pen';
       if (ud.sil.visible) updateSil(ud, v);
     }
@@ -2926,14 +2927,20 @@ function multiSweep(rails, profs, opts = {}) {
   // 2 rails: the section plane turns about the rail-to-rail chord with a rotation-minimising frame, carried continuously
   // from the first section along the rails — so it can never flip over where the chord turns toward the sweep direction
   let wAt = null;
-  if (n === 2) { const K = 720, f0 = clamp(H[0].hits[0].f, 0, 1), s0 = Math.round(f0 * K), W = new Array(K + 1);
-    const chordU = f => railAt(1, f).sub(railAt(0, f)).normalize();
+  { const K = 720, f0 = clamp(H[0].hits[0].f, 0, 1), s0 = Math.round(f0 * K), W = new Array(K + 1), last = n - 1;
+    const chordU = f => railAt(last, f).sub(railAt(0, f)).normalize();
     const orth = (w, u) => { const r = w.clone().addScaledVector(u, -w.dot(u)); return r.length() > 1e-9 ? r.normalize() : null; };
     W[s0] = orth(dirAt(s0 / K), chordU(s0 / K)) || orth(Math.abs(chordU(s0 / K).z) < .9 ? V(0, 0, 1) : V(1, 0, 0), chordU(s0 / K));
     for (let i = s0 + 1; i <= K; i++) W[i] = orth(W[i - 1], chordU(i / K)) || W[i - 1].clone();
     for (let i = s0 - 1; i >= 0; i--) W[i] = orth(W[i + 1], chordU(i / K)) || W[i + 1].clone();
     wAt = f => { const x = clamp(f, 0, 1) * K, i = Math.min(K - 1, Math.floor(x)), t = x - i; return orth(W[i].clone().lerp(W[i + 1], t), chordU(clamp(f, 0, 1))) || W[i].clone(); }; }
-  const frameAt = (R, f) => { if (n !== 2) return sweepFrame(R, n, dirAt(f)); const e1 = R[1].clone().sub(R[0]), L = e1.length(), u = e1.clone().divideScalar(L || 1), w = wAt(f); return [e1, w.clone().cross(u).multiplyScalar(L), w.clone().multiplyScalar(L)]; };
+  const frameAt = (R, f) => {
+    if (n === 3) {   // the triangle of the three rail points defines the map (the section stretches/tilts to touch all three rails)
+      const e1 = R[1].clone().sub(R[0]), e2 = R[2].clone().sub(R[0]), c = e1.clone().cross(e2);
+      if (c.length() > 1e-6 * (e1.lengthSq() + e2.lengthSq())) return [e1, e2, c.clone().normalize().multiplyScalar(Math.sqrt(c.length()))];
+      // rails momentarily in one line: keep going with the continuous outer-rail frame
+      const L = e2.length(), u = e2.clone().divideScalar(L || 1), w = wAt(f); return [e2, w.clone().cross(u).multiplyScalar(L), w.clone().multiplyScalar(L)];
+    } const e1 = R[1].clone().sub(R[0]), L = e1.length(), u = e1.clone().divideScalar(L || 1), w = wAt(f); return [e1, w.clone().cross(u).multiplyScalar(L), w.clone().multiplyScalar(L)]; };
   const P = H.map(({ pr, hits }) => {
     const f = hits[0].f, E0 = frameAt(hits.map(h => h.p), f); const M0i = frameMatrix(E0).invert();
     return { pr, f, A0: hits[0].p, M0i, L0: hits[0].p.distanceTo(hits[1].p) };
@@ -3651,7 +3658,7 @@ const TABS = {
   'Render Tools': ['Rendered', 'ViewCaptureToFile', 'Properties'],
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
-const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
+const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
 let curTab = 'Standard';
 const btn = n => n === '|' ? '<i class="sep"></i>' : n === '_sel' ? `<button class="tb" data-c="_sel" title="Select (Esc)">${ICON('select')}</button>` : `<button class="tb" data-c="${n}" title="${n} — ${CMD[n].ko}">${ICON(CMD[n].ic)}</button>`;
 function buildChrome() {
