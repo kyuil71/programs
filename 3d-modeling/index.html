@@ -103,7 +103,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 </head>
 <body data-theme="light">
 <div id="app">
-  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
+  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen (F11 in the browser also works) — Esc or this button to exit">⛶ Full screen</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
   <div id="menubar"></div>
   <div id="tbtabs"></div>
   <div id="toolbar"></div>
@@ -210,7 +210,10 @@ function compatibleSections(secs) {
 }
 function resampledSections(secs, M) {   // make any sections compatible: M+1 arc-length samples, same parameters for all
   const t = []; for (let i = 0; i <= M; i++) t.push(i / M); const { U, A } = interpMatrix(t, 3);
-  const out = secs.map(c => { const P = resample(curvePts(c), M); return { pts: solveMulti(A, P.map(q => [q.x, q.y, q.z])) }; });
+  let prev = null;
+  const out = secs.map(c => { let P = resample(curvePts(c), M);
+    if (prev && !c.closed && P[0].distanceTo(prev[0]) + P.at(-1).distanceTo(prev.at(-1)) > P[0].distanceTo(prev.at(-1)) + P.at(-1).distanceTo(prev[0])) P = P.reverse();   // keep every section running the same way
+    prev = P; return { pts: solveMulti(A, P.map(q => [q.x, q.y, q.z])) }; });
   return { secs: out, U, p: 3, w: null };
 }
 /* stations at parameters v (0..1): returns NURBS surface data {poles[i][k], weights[i]|null, Uu, Uv, pu, pv} */
@@ -649,7 +652,7 @@ function faceList(o) { return memo(o, 'faces', () => explore(shapeOf(o), 'TopAbs
 function brepTess(o) {
   return memo(o, 'tess', () => {
     const sh = shapeOf(o), S = shapeSize(sh), lin = Math.max(S.size * 6e-4, 0.002);
-    new OC.BRepMesh_IncrementalMesh(sh, lin, false, 0.22, false);
+    new OC.BRepMesh_IncrementalMesh(sh, lin, false, 0.17, false);
     const pos = [], nrm = [], tf = [], isos = [], faces = faceList(o);
     faces.forEach((F, fi) => {
       const loc = new OC.TopLoc_Location(), T = OC.BRep_Tool.Triangulation(F, loc, 0); if (!T) return;
@@ -658,6 +661,11 @@ function brepTess(o) {
       const rev = String(F.Orientation()).includes('REVERSED'), tris = [];
       for (let t = 1; t <= T.NbTriangles(); t++) { const q = T.Triangle(t); let a = q.Value(1) - 1, b = q.Value(2) - 1, c = q.Value(3) - 1; if (rev) [b, c] = [c, b]; tris.push([a, b, c]); const n = P[b].clone().sub(P[a]).cross(P[c].clone().sub(P[a])); N[a].add(n); N[b].add(n); N[c].add(n); }
       N.forEach(n => n.normalize());
+      // exact surface normals at every node (instead of averaging triangle normals inside each face): tangent-continuous
+      // faces (fillets, sweeps, joined polysurfaces) then shade as one smooth body without seams between faces
+      try { if (T.HasUVNodes()) { const g = new OC.BRepGProp_Face(F, false), gp = new OC.gp_Pnt(0, 0, 0), gv = new OC.gp_Vec(0, 0, 0), ident = loc.IsIdentity();
+        for (let i = 1; i <= nn; i++) { const uv = T.UVNode(i); g.Normal(uv.X(), uv.Y(), gp, gv); let x = gv.X(), y = gv.Y(), z = gv.Z(); if (!ident) { const w = gv.Transformed(tr); x = w.X(); y = w.Y(); z = w.Z(); }
+          const l = Math.hypot(x, y, z); if (l < 1e-12) continue; const a = N[i - 1], d = (x * a.x + y * a.y + z * a.z) / l; if (Math.abs(d) < .2) continue; a.set(x / l, y / l, z / l); if (d < 0) a.negate(); } } } catch (e) { }
       for (const [a, b, c] of tris) { for (const i of [a, b, c]) { pos.push(P[i].x, P[i].y, P[i].z); nrm.push(N[i].x, N[i].y, N[i].z); } tf.push(fi); }
       // isocurves clipped by the face's UV triangulation
       const ad = new OC.BRepAdaptor_Surface(F, true); if (String(ad.GetType()).includes('Plane') || !T.HasUVNodes()) return;
@@ -688,9 +696,12 @@ function brepTess(o) {
 function brepProps(o) {
   // adaptive integration (relative error 1e-7) — the plain Gauss rule is off by ~1e-4 on rational / swept surfaces
   return memo(o, 'props', () => { const sh = shapeOf(o), g = new OC.GProp_GProps(); let area;
-    try { OC.BRepGProp.SurfaceProperties(sh, g, 1e-7, false); area = g.Mass(); } catch (e) { const g1 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(sh, g1, false, false); area = g1.Mass(); }
+    { const g1 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(sh, g1, false, false); area = g1.Mass();
+      try { OC.BRepGProp.SurfaceProperties(sh, g, 1e-7, false); const a = g.Mass(); if (isFinite(a) && a > 0 && Math.abs(a - area) <= 5e-3 * Math.max(area, 1e-9)) area = a; } catch (e) { } }
     let vol = 0;
-    if (o.solid) { try { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, 1e-7, true, false); vol = Math.abs(g2.Mass()); } catch (e) { const g3 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g3, true, false, false); vol = Math.abs(g3.Mass()); } }
+    if (o.solid) { const g3 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g3, true, false, false); const gauss = Math.abs(g3.Mass()); vol = gauss;
+      // adaptive result is more exact, but on some complex B-spline faces it can fail — keep it only when it agrees with Gauss
+      try { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, 1e-7, true, false); const a = Math.abs(g2.Mass()); if (isFinite(a) && a > 0 && Math.abs(a - gauss) <= 5e-3 * Math.max(gauss, 1e-9)) vol = a; } catch (e) { } }
     if (!(vol >= 0) || !isFinite(vol)) vol = 0; return { area, vol }; });
 }
 /* ---------- builders ---------- */
@@ -792,18 +803,34 @@ function occVarFillet(o, specs) {
   return mkBrep(mk.Shape(), { sub: o.sub });
 }
 function edgeFaces(o, E) { return faceList(o).map((F, i) => ({ F, i })).filter(x => explore(x.F, 'TopAbs_EDGE').some(e => e.IsSame(E))); }
-function faceNormalNear(o, fi, P) {   // outward normal of face fi near P, from the display tessellation
-  const t = brepTess(o), pos = t.pos, nrm = t.nrm; let best = null, bd = Infinity;
-  t.tf.forEach((f, k) => { if (f !== fi) return; const j = k * 9, c = V((pos[j] + pos[j + 3] + pos[j + 6]) / 3, (pos[j + 1] + pos[j + 4] + pos[j + 7]) / 3, (pos[j + 2] + pos[j + 5] + pos[j + 8]) / 3), d = c.distanceTo(P); if (d < bd) { bd = d; best = j; } });
-  if (best === null) return null; const a = V(pos[best], pos[best + 1], pos[best + 2]), b = V(pos[best + 3], pos[best + 4], pos[best + 5]), c = V(pos[best + 6], pos[best + 7], pos[best + 8]);
-  const n = b.clone().sub(a).cross(c.clone().sub(a)).normalize(), n2 = V(nrm[best], nrm[best + 1], nrm[best + 2]); return n.dot(n2) < 0 ? n.negate() : n;
+function faceNormalNear(o, fi, P) {   // outward normal of face fi at the tessellation vertex nearest to P (vertex normals are the exact surface normals)
+  const t = brepTess(o), pos = t.pos, nrm = t.nrm; let best = -1, bd = Infinity;
+  t.tf.forEach((f, k) => { if (f !== fi) return; for (let j = k * 9; j < k * 9 + 9; j += 3) { const d = (pos[j] - P.x) ** 2 + (pos[j + 1] - P.y) ** 2 + (pos[j + 2] - P.z) ** 2; if (d < bd) { bd = d; best = j; } } });
+  if (best < 0) return null; const n = V(nrm[best], nrm[best + 1], nrm[best + 2]); return n.length() > 1e-9 ? n.normalize() : null;
 }
 function nearestOnShape(sh, p) { const d = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(p)).Vertex(), sh); return d.NbSolution() ? p2V(d.PointOnShape2(1)) : p; }
+function shapeVol(x) { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(x, g, true, false, false); return Math.abs(g.Mass()); }
+/* boolean cut that retries with a fuzzy tolerance when the exact algorithm silently misses (faces touching along a line) */
+function robustCut(a, b, size) {
+  const v0 = shapeVol(a); let best = null;
+  for (const fz of [0, size * 1e-6, size * 1e-5, size * 1e-4]) {
+    try { let r; if (!fz) r = new OC.BRepAlgoAPI_Cut(a, b, oP()).Shape();
+      else { const c = new OC.BRepAlgoAPI_Cut(); c.SetArguments(oList([a])); c.SetTools(oList([b])); c.SetFuzzyValue(fz); c.Build(oP()); r = c.Shape(); }
+      if (!explore(r, 'TopAbs_SOLID').length) continue; const v = shapeVol(r);
+      // a silently failed / partial cut removes less material: keep the attempt that removed the most (a cut can never remove more than the tool)
+      if (v > 1e-9 && (!best || v < best.v - Math.max(1e-9, v0 * 1e-7))) best = { r, v }; } catch (e) { }
+  }
+  return best ? best.r : a;
+}
+function cleanCopy(sh) {   // geometry-only copy: booleans must not see the display triangulation (it skews their bounding boxes)
+  try { const c = new OC.BRepBuilderAPI_Copy(sh, true, false).Shape(); try { OC.BRepTools.Clean(c, true); } catch (e) { try { OC.BRepTools.Clean(c); } catch (e2) { } } return c; } catch (e) { return sh; }
+}
 function occVarChamfer(o, specs) {
+  const cleanFaces = explore(cleanCopy(shapeOf(o)), 'TopAbs_FACE').map(f => OC.TopoDS.Face(f));
   let res = shapeOf(o); const E = uniqueEdges(o), Z = shapeSize(res).size;
   const wedges = [];
   for (const s of specs) {
-    const Ed = E[s.i], fs = edgeFaces(o, Ed); if (fs.length !== 2) throw Object.assign(new Error('Variable chamfer needs an edge shared by two faces.'), { user: true });
+    const Ed = E[s.i], fs = edgeFaces(o, Ed).map(x => ({ ...x, F: cleanFaces[x.i] || x.F })); if (fs.length !== 2) throw Object.assign(new Error('Variable chamfer needs an edge shared by two faces.'), { user: true });
     const hs = s.h.map(h => ({ u: edgeFrac(Ed, h.p), r: h.r })).sort((a, b) => a.u - b.u), law = handleLaw(hs), dmax = Math.max(...hs.map(h => h.r));
     const ad = new OC.BRepAdaptor_Curve(Ed), f0 = ad.FirstParameter(), l0 = ad.LastParameter();
     const closedE = p2V(ad.Value(f0)).distanceTo(p2V(ad.Value(l0))) < 1e-7 * (1 + Z);
@@ -828,7 +855,7 @@ function occVarChamfer(o, specs) {
     }
   }
   // cut the overlapping wedge halves away from a copy of the result, keep whichever gives fewer faces
-  const cutAll = ws => { let r = shapeOf(o); for (const w of ws) r = new OC.BRepAlgoAPI_Cut(r, w, oP()).Shape(); const u = new OC.ShapeUpgrade_UnifySameDomain(r, true, true, false); u.Build(); return u.Shape(); };
+  const cutAll = ws => { let r = cleanCopy(shapeOf(o)); for (const w of ws) r = robustCut(r, w, Z); const u = new OC.ShapeUpgrade_UnifySameDomain(r, true, true, false); u.Build(); return u.Shape(); };
   res = cutAll(wedges);
   if (wedges.length > 1) { try { let fz = wedges[0]; for (const w of wedges.slice(1)) fz = new OC.BRepAlgoAPI_Fuse(fz, w, oP()).Shape(); const r2 = cutAll([fz]); const vol = x => { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(x, g, true, false, false); return Math.abs(g.Mass()); }; if (explore(r2, 'TopAbs_SOLID').length && explore(r2, 'TopAbs_FACE').length < explore(res, 'TopAbs_FACE').length && Math.abs(vol(r2) - vol(res)) < 1e-4 * vol(res)) res = r2; } catch (e) { } }
   const sol = explore(res, 'TopAbs_SOLID'); if (!sol.length) throw new Error('Variable chamfer failed');
@@ -2850,7 +2877,10 @@ function sweepFrame(R, n, d) {   // R: rail points at the station; d: sweep dire
 }
 function frameMatrix(E) { return new THREE.Matrix4().makeBasis(E[0], E[1], E[2]); }
 function mapCurve(prof, M, N) {   // exact for native curves (poly / NURBS incl. rational arcs); sampled otherwise
-  if (prof.type === 'curve' && (prof.kind === 'poly' || prof.kind === 'nurbs')) { const n = xformObj(prof, M); delete n.id; return n; }   // keeps analytic circles/arcs exact
+  // transform the control points directly (exact for any NURBS incl. rational arcs — affine maps keep weights), and drop the
+  // arc/segment metadata: rebuilding arcs from it could renumber or reverse the control points from one section to the next,
+  // which made sections incompatible and twisted the swept surface
+  if (prof.type === 'curve' && (prof.kind === 'poly' || prof.kind === 'nurbs')) { const n = { ...prof, pts: prof.pts.map(q => V2A(A2V(q).applyMatrix4(M))) }; delete n.con; delete n.segs; delete n.id; delete n.snaps; return n; }
   const P = resample(curvePts(prof), N || 48).map(q => q.applyMatrix4(M)); if (prof.closed) P.pop(); return interpCurve(P, !!prof.closed);
 }
 /* exact curve evaluator with arc-length parametrisation (display polylines are far too coarse for an accurate sweep) */
@@ -2876,15 +2906,36 @@ function contactOn(prof, rail) {   // closest point pair profile↔rail, refined
 }
 function multiSweep(rails, profs, opts = {}) {
   const n = rails.length; const RE = rails.map(r => exactCurve(r));
-  // orient rails like rail 1
-  for (let i = 1; i < n; i++) { const a = RE[0].P, b = RE[i].P; if (a[0].distanceTo(b[0]) + a.at(-1).distanceTo(b.at(-1)) > a[0].distanceTo(b.at(-1)) + a.at(-1).distanceTo(b[0]) + 1e-9) RE[i] = reversedCurve(RE[i]); }
+  const tanOf = (E, f) => E.atLen(Math.min(1, f + .002)).sub(E.atLen(Math.max(0, f - .002))).normalize();
+  // orient the rails consistently. Rhino matches rail directions where the first cross-section touches them;
+  // the old end-point heuristic failed for rails of very different length/shape and swept the section backwards (twisted surface)
+  { const PE0 = exactCurve(profs[0], 800), h0 = contactOn(PE0, RE[0]);
+    for (let i = 1; i < n; i++) { const hi = contactOn(PE0, RE[i]), d = tanOf(RE[0], h0.f).dot(tanOf(RE[i], hi.f));
+      let flip; if (Math.abs(d) > .2) flip = d < 0; else { const a = RE[0].P, b = RE[i].P; flip = a[0].distanceTo(b[0]) + a.at(-1).distanceTo(b.at(-1)) > a[0].distanceTo(b.at(-1)) + a.at(-1).distanceTo(b[0]) + 1e-9; }
+      if (flip) RE[i] = reversedCurve(RE[i]); } }
   const RP = RE.map(e => e.P), closedRails = rails.every(r => r.closed);
-  const railAt = (i, f) => RE[i].atLen(f), dirAt = f => { const d = V(); for (let i = 0; i < n; i++) { const a = railAt(i, Math.max(0, f - .002)), b = railAt(i, Math.min(1, f + .002)); d.add(b.sub(a).normalize()); } return d.normalize(); };
-  // each profile: where it touches every rail, its parameter and its reference frame
-  const P = profs.map(pr => {
-    const C = curvePts(pr), PE = exactCurve(pr, 800), hits = RE.map(R => contactOn(PE, R));
+  const railAt = (i, f) => RE[i].atLen(f), dirAt = f => { const d = V(); for (let i = 0; i < n; i++) d.add(tanOf(RE[i], f)); return d.normalize(); };
+  // contacts of every cross-section with every rail
+  const H = profs.map(pr => { const C = curvePts(pr), PE = exactCurve(pr, 800); let hits = RE.map(R => contactOn(PE, R));
+    if (n === 2 && !pr.closed) {   // a section whose two ends sit on the two rails is attached by its ends (it may also cross a rail elsewhere)
+      const S0 = PE.at(PE.t0), E0 = PE.at(PE.t1), tol = Math.max(1e-3, polyLen(C) * .02), on = (R, q) => { const t = R.closestT(q); return { d: R.at(t).distanceTo(q), f: R.lenAtT(t), p: q }; };
+      const a = [on(RE[0], S0), on(RE[1], E0)], b = [on(RE[0], E0), on(RE[1], S0)];
+      if (a[0].d + a[1].d < 2 * tol && a[0].d + a[1].d <= b[0].d + b[1].d) hits = a; else if (b[0].d + b[1].d < 2 * tol) hits = b; }
     const size = polyLen(C) + 1e-9; if (hits.some(h => h.d > Math.max(1e-3, size * 0.02))) throw Object.assign(new Error('Each cross-section curve must touch every rail (snap its ends/points to the rails).'), { user: true });
-    const f = hits[0].f, E0 = sweepFrame(hits.map(h => h.p), n, dirAt(f)); const M0i = frameMatrix(E0).invert();
+    return { pr, hits }; });
+  // 2 rails: the section plane turns about the rail-to-rail chord with a rotation-minimising frame, carried continuously
+  // from the first section along the rails — so it can never flip over where the chord turns toward the sweep direction
+  let wAt = null;
+  if (n === 2) { const K = 720, f0 = clamp(H[0].hits[0].f, 0, 1), s0 = Math.round(f0 * K), W = new Array(K + 1);
+    const chordU = f => railAt(1, f).sub(railAt(0, f)).normalize();
+    const orth = (w, u) => { const r = w.clone().addScaledVector(u, -w.dot(u)); return r.length() > 1e-9 ? r.normalize() : null; };
+    W[s0] = orth(dirAt(s0 / K), chordU(s0 / K)) || orth(Math.abs(chordU(s0 / K).z) < .9 ? V(0, 0, 1) : V(1, 0, 0), chordU(s0 / K));
+    for (let i = s0 + 1; i <= K; i++) W[i] = orth(W[i - 1], chordU(i / K)) || W[i - 1].clone();
+    for (let i = s0 - 1; i >= 0; i--) W[i] = orth(W[i + 1], chordU(i / K)) || W[i + 1].clone();
+    wAt = f => { const x = clamp(f, 0, 1) * K, i = Math.min(K - 1, Math.floor(x)), t = x - i; return orth(W[i].clone().lerp(W[i + 1], t), chordU(clamp(f, 0, 1))) || W[i].clone(); }; }
+  const frameAt = (R, f) => { if (n !== 2) return sweepFrame(R, n, dirAt(f)); const e1 = R[1].clone().sub(R[0]), L = e1.length(), u = e1.clone().divideScalar(L || 1), w = wAt(f); return [e1, w.clone().cross(u).multiplyScalar(L), w.clone().multiplyScalar(L)]; };
+  const P = H.map(({ pr, hits }) => {
+    const f = hits[0].f, E0 = frameAt(hits.map(h => h.p), f); const M0i = frameMatrix(E0).invert();
     return { pr, f, A0: hits[0].p, M0i, L0: hits[0].p.distanceTo(hits[1].p) };
   }).sort((a, b) => a.f - b.f);
   const span = P.length > 1 ? [P[0].f, P.at(-1).f] : [0, 1];
@@ -2895,7 +2946,7 @@ function multiSweep(rails, profs, opts = {}) {
   else for (let j = 0; j <= N; j++) fs.push(span[0] + (span[1] - span[0]) * j / N);
   if (closedRails && P.length === 1) fs.pop();
   const sections = fs.map(f => {
-    const R = RP.map((_, i) => railAt(i, f)), E = sweepFrame(R, n, dirAt(f));
+    const R = RP.map((_, i) => railAt(i, Math.min(f, 1))), E = frameAt(R, Math.min(f, 1));
     if (n === 2 && opts.maintainHeight) { E[1].setLength(P[0].L0); E[2].setLength(P[0].L0); }
     const at = q => { const M = frameMatrix(E).multiply(q.M0i); const T = new THREE.Matrix4().makeTranslation(R[0].x, R[0].y, R[0].z).multiply(M).multiply(new THREE.Matrix4().makeTranslation(-q.A0.x, -q.A0.y, -q.A0.z)); return T; };
     let k = 0; while (k < P.length - 2 && f > P[k + 1].f) k++;
@@ -3854,6 +3905,9 @@ function buildStatus() {
   $('ptabs').innerHTML = [['props', 'Properties', 'props'], ['materials', 'Materials', 'mode_rendered'], ['layers', 'Layers', 'layers'], ['display', 'Display', 'display'], ['help', 'Help', 'help']].map(([k, l, ic]) => `<div class="ptab" data-p="${k}">${ICON(ic)}<span>${l}</span></div>`).join('') + `<div class="ptab close" title="Close">✕</div>`;
   $('ptabs').querySelectorAll('.ptab').forEach(t => t.onclick = () => { if (t.classList.contains('close')) { document.body.classList.remove('panel-open'); return; } panel = t.dataset.p; updateUI(); });
   $('btnTheme').onclick = () => setTheme(S.theme === 'light' ? 'dark' : 'light');
+  { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen' : '⛶ Full screen'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
+    b.onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
+    document.addEventListener('fullscreenchange', sync); }
 }
 
 /* =========================================================
@@ -4014,7 +4068,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
+window.__K = { S, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
