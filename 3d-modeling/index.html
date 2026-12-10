@@ -103,7 +103,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 </head>
 <body data-theme="light">
 <div id="app">
-  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen on/off (F1) — Esc also exits">⛶ Full screen (F1)</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
+  <div id="titlebar"><span class="logo">K3</span><div class="t"><b id="docname">Untitled</b> <span>— K·Rhino 3D · Rhinoceros-style NURBS & Solid Modeler</span></div><button id="btnFull" title="Full screen on/off (F1). Esc stays a command key in full screen (holding Esc ~2 s is the browser’s own way out).">⛶ Full screen (F1)</button><button id="btnTheme" title="Light / Dark">◐ Theme</button></div>
   <div id="menubar"></div>
   <div id="tbtabs"></div>
   <div id="toolbar"></div>
@@ -3906,8 +3906,13 @@ function buildStatus() {
   $('ptabs').querySelectorAll('.ptab').forEach(t => t.onclick = () => { if (t.classList.contains('close')) { document.body.classList.remove('panel-open'); return; } panel = t.dataset.p; updateUI(); });
   $('btnTheme').onclick = () => setTheme(S.theme === 'light' ? 'dark' : 'light');
   { const b = $('btnFull'), sync = () => { const on = !!document.fullscreenElement; b.textContent = on ? '⛶ Exit full screen (F1)' : '⛶ Full screen (F1)'; b.classList.toggle('on', on); setTimeout(() => { layoutViews(); redraw(); }, 60); };
-    b.onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
-    document.addEventListener('fullscreenchange', sync); }
+    b.onclick = () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).then(() => {
+        // keep Esc for the modeler (cancel commands) instead of leaving full screen — Keyboard Lock API (Chrome/Edge);
+        // the browser still lets a long Esc press (about 2 s) leave full screen, which cannot be disabled
+        if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.'));
+        else log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.');
+      }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); sync(); }); }
 }
 
 /* =========================================================
