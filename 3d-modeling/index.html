@@ -98,6 +98,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 #sweepdlg label{display:flex;align-items:center;gap:5px}#sweepdlg small{opacity:.7}#sweepdlg input[type=range]{width:100%}
 #sweepdlg .sd-info{padding:6px 10px;font-size:11px;opacity:.85;min-height:28px}#sweepdlg .sd-b{display:flex;gap:6px;justify-content:flex-end;padding:4px 10px 0}
 #sweepdlg button{padding:4px 14px;border:1px solid var(--bd,#aaa);border-radius:4px;background:var(--ui,#eee);color:inherit;cursor:pointer}#sweepdlg button.pri{background:#2b6fd6;color:#fff;border-color:#2b6fd6}
+#fstoast{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9999;background:rgba(20,20,20,.86);color:#fff;font:600 14px system-ui,sans-serif;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s}#fstoast.show{opacity:1}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 </head>
@@ -3919,7 +3920,9 @@ function buildStatus() {
         if (navigator.keyboard && navigator.keyboard.lock) navigator.keyboard.lock(['Escape']).catch(() => log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.'));
         else log('ⓘ This browser leaves full screen on Esc; use F1 to toggle.');
       }).catch(e => log('ⓘ Full screen is not allowed here: ' + e.message)); } catch (e) { log('ⓘ Full screen is not available in this browser.'); } };
-    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); sync(); }); }
+    const toast = document.createElement('div'); toast.id = 'fstoast'; toast.textContent = 'F1 키를 누르면 전체 화면이 해제됩니다'; document.body.appendChild(toast);
+    document.addEventListener('fullscreenchange', () => { const on = !!document.fullscreenElement; if (!on && navigator.keyboard && navigator.keyboard.unlock) navigator.keyboard.unlock(); sync();
+      toast.classList.toggle('show', on); clearTimeout(toast._t); if (on) toast._t = setTimeout(() => toast.classList.remove('show'), 4000); }); }
 }
 
 /* =========================================================
