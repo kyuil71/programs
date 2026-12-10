@@ -1776,17 +1776,19 @@ function toCustomEnv() {
    (pmndrs "denoiser": OIDN U-Net weights, WGSL / WebNN). Guided by noise-free albedo + normal passes.
    The path tracer itself stays on WebGL (its WebGPU version is not stable yet).
    ========================================================= */
-const DENOISER_URL = 'https://cdn.jsdelivr.net/npm/denoiser@2.1.0/dist/index.mjs';
+/* code and Intel OIDN weights are hosted in this repository (vendor/, MIT + Apache-2.0 licences kept there) */
+const DENOISER_URL = new URL('./vendor/denoiser/index.mjs', location.href).href, OIDN_WEIGHTS = new URL('./vendor/oidn-weights', location.href).href;
 const AI = { p: null, dn: null, failed: '', gen: 0, valid: false, busy: false, step: 0, tex: null, at: 0, ms: 0, warned: false };
 function aiOn() { return ST.img.denoiseMode === 'ai' && !AI.failed; }
 async function aiDenoiser() {
-  if (AI.dn) { if (AI.dn.quality !== ST.img.aiQuality) AI.dn.quality = ST.img.aiQuality; return AI.dn; }
+  const q = ST.img.aiQuality === 'fast' ? 'fast' : 'balanced';   // LDR guided OIDN has no 'large' network
+  if (AI.dn) { if (AI.dn.quality !== q) AI.dn.quality = q; return AI.dn; }
   if (AI.failed) throw new Error(AI.failed);
   if (!navigator.gpu) { AI.failed = '이 브라우저에서 WebGPU를 쓸 수 없습니다 (Chrome·Edge 최신 버전 필요)'; throw new Error(AI.failed); }
   if (!AI.p) AI.p = (async () => {
     status('AI 노이즈 제거(OIDN) 준비 중… 처음 한 번 모델을 내려받습니다');
     const m = await import(DENOISER_URL);
-    const d = await m.Denoiser.create({ precision: 'fp16', quality: ST.img.aiQuality || 'balanced' });
+    const d = await m.Denoiser.create({ precision: 'fp16', quality: ST.img.aiQuality === 'fast' ? 'fast' : 'balanced', tzaUrl: OIDN_WEIGHTS });
     AI.dn = d; status('AI 노이즈 제거 준비 완료'); return d;
   })().catch(e => { AI.p = null; AI.failed = (e && e.message) || String(e); throw e; });
   return AI.p;
@@ -2309,8 +2311,8 @@ function tabImg(b) {
     selectRow('톤 매핑', [['agx', 'AgX (자연스러운 사진 톤)'], ['aces', 'ACES 필믹 (대비 강함)'], ['neutral', '뉴트럴 (색 정확도 우선)'], ['linear', '리니어 (보정 없음)']], () => I.tone, v => { I.tone = v; applyImage(); scheduleSave(); }),
     slider('노출 (EV)', () => I.ev, v => { I.ev = v; renderer.toneMappingExposure = Math.pow(2, v); }, { min: -3, max: 3, step: .05, onEnd: scheduleSave }),
     selectRow('노이즈 제거', [['ai', 'AI (Intel OIDN · WebGPU)'], ['basic', '기본 필터'], ['off', '끔 (원본 노이즈)']], () => I.denoiseMode, v => { I.denoiseMode = v; if (v === 'ai') { AI.failed = ''; AI.warned = false; } aiInvalidate(); syncToolbar(); scheduleSave(); renderProj(); }),
-    I.denoiseMode === 'ai' ? selectRow('AI 품질', [['fast', '빠름'], ['balanced', '균형 (권장)'], ['high', '높음']], () => I.aiQuality, v => { I.aiQuality = v; aiInvalidate(); scheduleSave(); }) : null,
-    I.denoiseMode === 'ai' ? note(AI.failed ? `⚠ AI 노이즈 제거를 쓸 수 없습니다: ${esc(AI.failed)}` : 'KeyShot·Blender가 쓰는 Intel OIDN 신경망을 브라우저의 WebGPU로 돌립니다. 알베도·노멀 가이드를 함께 써서 결이 뭉개지지 않습니다. 처음 한 번 모델(약 2MB)을 내려받습니다.') : null,
+    I.denoiseMode === 'ai' ? selectRow('AI 품질', [['fast', '빠름 (작은 모델)'], ['balanced', '고품질 (권장)']], () => I.aiQuality === 'fast' ? 'fast' : 'balanced', v => { I.aiQuality = v; aiInvalidate(); scheduleSave(); }) : null,
+    I.denoiseMode === 'ai' ? note(AI.failed ? `⚠ AI 노이즈 제거를 쓸 수 없습니다: ${esc(AI.failed)}` : 'KeyShot·Blender가 쓰는 Intel OIDN 신경망을 브라우저의 WebGPU로 돌립니다. 알베도·노멀 가이드를 함께 써서 결이 뭉개지지 않습니다. 모델은 이 사이트에 함께 올려 두었고(약 2MB), 처음 한 번 불러온 뒤에는 브라우저에 저장됩니다.') : null,
     note('CMF 색 비교에는 [뉴트럴]이 실제 색에 가장 가깝게 보입니다.')));
   const P = ST.post, pe = (k, v) => { P[k] = v; updatePostFX(); clearTimeout(pe.t); pe.t = setTimeout(scheduleSave, 300); };
   b.append(sec('이미지 스타일 (후보정)',

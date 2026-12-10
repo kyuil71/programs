@@ -25,6 +25,8 @@ K·Rhino 3D(`../3d-modeling`)에서 만든 모델을 받아 렌더링만 하는 
 - **턴테이블**: 360° 인터랙티브 뷰어(HTML), WebM 동영상, 프레임 PNG
 - 자동 저장, `.kshot.json` 프로젝트 파일
 
-PC 데스크톱 브라우저(Chrome·Edge, WebGL2) 전용입니다.
+PC 데스크톱 브라우저(Chrome·Edge, WebGL2 · AI 노이즈 제거는 WebGPU) 전용입니다.
+
+AI 노이즈 제거 코드와 Intel OIDN 모델 가중치는 `vendor/`에 함께 들어 있습니다 (MIT · Apache 2.0, 출처와 라이선스는 `vendor/README.md`).
 
 열기: https://kyuil71.github.io/programs/3d-rendering/
