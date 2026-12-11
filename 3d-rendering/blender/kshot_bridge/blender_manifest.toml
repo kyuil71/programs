@@ -1,0 +1,18 @@
+schema_version = "1.0.0"
+
+id = "kshot_bridge"
+version = "1.0.0"
+name = "K·Shot Bridge"
+tagline = "Render K·Shot scenes with EEVEE or Cycles from the browser"
+maintainer = "kyuil71"
+type = "add-on"
+website = "https://kyuil71.github.io/programs/3d-rendering/"
+tags = ["Render", "Import-Export"]
+
+blender_version_min = "4.2.0"
+
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+network = "Local server (127.0.0.1) for render jobs from K·Shot"
+files = "Temporary scene and image files"

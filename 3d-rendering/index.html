@@ -1357,6 +1357,7 @@ function applyImage() {
    ========================================================= */
 const RJ = { cancel: false };
 async function runRender(o) {
+  if (o.engine === 'eevee' || o.engine === 'cycles') return runBlender(o);
   if (!PT || !pt) { toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.'); return null; }
   if (!ST.parts.length) { toast('먼저 모델을 불러오세요.'); return null; }
   if (RENDERING) { toast('이미 렌더 중입니다.'); return null; }
@@ -1894,6 +1895,178 @@ function aiCapture() {
 function aiDraw() { if (!AI.valid || !AI.tex) return; const a = renderer.autoClear; renderer.autoClear = true; renderer.setClearColor(0x000000, 0); renderer.render(aiQuad.sc, aiQuad.cam); renderer.autoClear = a; }
 
 /* =========================================================
+   BLENDER BRIDGE — final renders with the user's Blender (EEVEE / Cycles) via the K·Shot Bridge add-on
+   (Blender listens on 127.0.0.1:8765; nothing leaves this computer)
+   ========================================================= */
+const BL = { url: 'http://127.0.0.1:8765', info: null, at: 0, exporter: null };
+const ENGINE_NAME = { kshot: 'K·Shot (브라우저)', eevee: 'Blender EEVEE', cycles: 'Blender Cycles' };
+async function blPing(force) {
+  if (!force && BL.info && performance.now() - BL.at < 3000) return BL.info;
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 2500);
+  try { const r = await fetch(BL.url + '/ping', { signal: ac.signal, cache: 'no-store' }); const j = await r.json(); BL.info = j && j.app === 'kshot-bridge' ? j : null; }
+  catch (e) { BL.info = null; }
+  finally { clearTimeout(t); }
+  BL.at = performance.now(); return BL.info;
+}
+function blStatusText(i) {
+  if (!i) return '연결 안 됨 — Blender를 켜고 K·Shot Bridge 애드온을 설치·활성화하세요.';
+  const dev = i.device && i.device !== 'CPU' ? `Cycles GPU: ${i.gpu || i.device}` : 'Cycles: CPU (+ AI 노이즈 제거)';
+  return `연결됨 — Blender ${i.blender} · ${dev}${i.busy ? ' · 다른 렌더 진행 중' : ''}`;
+}
+
+/* ---------- environment → Radiance .hdr (RGBE, run-length scanlines) ---------- */
+function envHDR(tex) {
+  const img = tex.image, W = img.width, H = img.height, d = img.data, ch = d.length / (W * H), half = d instanceof Uint16Array;
+  const rd = half ? v => THREE.DataUtils.fromHalfFloat(v) : v => v, topFirst = !!tex.flipY;
+  const head = new TextEncoder().encode(`#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nSOFTWARE=K-Shot\n\n-Y ${H} +X ${W}\n`);
+  const chunks = [head], line = new Uint8Array(W * 4), raw = new Uint8Array(4 * (W + Math.ceil(W / 128)) + 4);
+  for (let row = 0; row < H; row++) {
+    const y = topFirst ? row : H - 1 - row;
+    for (let x = 0; x < W; x++) {
+      const i = (y * W + x) * ch, r = Math.max(0, rd(d[i])), g = Math.max(0, rd(d[i + 1])), b = Math.max(0, rd(d[i + 2])), m = Math.max(r, g, b);
+      if (!(m > 1e-32) || !isFinite(m)) { line[x] = line[W + x] = line[2 * W + x] = line[3 * W + x] = 0; continue; }
+      const e = Math.ceil(Math.log2(m) + 1e-9), s = 256 / Math.pow(2, e);
+      line[x] = Math.min(255, r * s); line[W + x] = Math.min(255, g * s); line[2 * W + x] = Math.min(255, b * s); line[3 * W + x] = e + 128;
+    }
+    let o = 0; raw[o++] = 2; raw[o++] = 2; raw[o++] = W >> 8; raw[o++] = W & 255;
+    for (let c = 0; c < 4; c++) for (let x = 0; x < W;) { const n = Math.min(128, W - x); raw[o++] = n; raw.set(line.subarray(c * W + x, c * W + x + n), o); o += n; x += n; }
+    chunks.push(raw.slice(0, o));
+  }
+  return new Blob(chunks);
+}
+/* contact shadow / floor → plain materials the glTF format understands (alpha in the base colour texture) */
+function groundForExport() {
+  const pl = groundG.children[0]; if (!pl) return null;
+  const E = ST.env, m = pl.material;
+  if (E.ground === 'contact') {
+    const t = m.alphaMap, N = t.image.width, src = t.image.data, cv = document.createElement('canvas'); cv.width = cv.height = N;
+    const g = cv.getContext('2d'), I = g.createImageData(N, N);
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { const s = ((N - 1 - y) * N + x) * 4, o = (y * N + x) * 4; I.data[o] = I.data[o + 1] = I.data[o + 2] = 0; I.data[o + 3] = src[s]; }
+    g.putImageData(I, 0, 0); const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, map, transparent: true, opacity: E.shadowOpacity, side: THREE.DoubleSide, name: 'K·Shot 접지 그림자' });
+    const o = new THREE.Mesh(pl.geometry, mat); o.name = 'KShot_Ground'; pl.updateMatrixWorld(); pl.matrixWorld.decompose(o.position, o.quaternion, o.scale);
+    return { mesh: o, dispose: () => { map.dispose(); mat.dispose(); } };
+  }
+  const fade = m.alphaMap.image, cv = document.createElement('canvas'); cv.width = fade.width; cv.height = fade.height; const g = cv.getContext('2d');
+  g.drawImage(fade, 0, 0); const I = g.getImageData(0, 0, cv.width, cv.height); for (let i = 0; i < I.data.length; i += 4) { I.data[i + 3] = I.data[i]; I.data[i] = I.data[i + 1] = I.data[i + 2] = 255; } g.putImageData(I, 0, 0);
+  const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshPhysicalMaterial({ color: m.color, roughness: m.roughness, metalness: 0, map, transparent: true, side: THREE.DoubleSide, name: 'K·Shot 바닥' });
+  const o = new THREE.Mesh(pl.geometry, mat); o.name = 'KShot_Ground'; pl.updateMatrixWorld(); pl.matrixWorld.decompose(o.position, o.quaternion, o.scale);
+  return { mesh: o, dispose: () => { map.dispose(); mat.dispose(); } };
+}
+async function sceneGLB() {
+  if (!BL.exporter) { const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js'); BL.exporter = new GLTFExporter(); }
+  scene.updateMatrixWorld(true);
+  const ex = new THREE.Scene(), names = new Map();
+  for (const [k, d] of Object.entries(ST.mats)) if (TM[k]) { names.set(TM[k], TM[k].name); TM[k].name = d.name || k; }
+  for (const p of ST.parts) {
+    if (!p.visible) continue;
+    const c = new THREE.Mesh(p.mesh.geometry, p.mesh.material); c.name = p.name || ('part ' + p.id); p.mesh.matrixWorld.decompose(c.position, c.quaternion, c.scale);
+    for (const ch of p.mesh.children) if (ch.isMesh && ch.userData.label && ch.visible) { const lm = new THREE.Mesh(ch.geometry, ch.material); lm.name = 'label'; lm.position.copy(ch.position); lm.quaternion.copy(ch.quaternion); lm.scale.copy(ch.scale); c.add(lm); }
+    ex.add(c);
+  }
+  const gr = ST.env.ground !== 'none' ? groundForExport() : null; if (gr) ex.add(gr.mesh);
+  try { return await BL.exporter.parseAsync(ex, { binary: true, onlyVisible: true, maxTextureSize: 4096 }); }
+  finally { gr?.dispose(); for (const [m, n] of names) m.name = n; }
+}
+function renderCamera(W, H) { const c = camera.clone(); c.aspect = W / H; c.setFocalLength(ST.cam.focal); c.updateProjectionMatrix(); c.updateMatrixWorld(true); return c; }
+async function blenderPayload(o) {
+  const E = ST.env, cam = renderCamera(o.w, o.h), hx = h => new THREE.Color(h).toArray();
+  const lights = [];
+  for (const l of auxG.children) {
+    if (!l.isLight || !l.visible || !(l.intensity > 0)) continue; l.updateMatrixWorld(true);
+    const s = { type: l.isRectAreaLight ? 'area' : l.isSpotLight ? 'spot' : 'point', matrix: l.matrixWorld.elements.slice(), position: l.getWorldPosition(new THREE.Vector3()).toArray(), color: l.color.toArray(), intensity: l.intensity };
+    if (l.isRectAreaLight) Object.assign(s, { width: l.width, height: l.height });
+    if (l.isSpotLight) { l.target.updateMatrixWorld(true); Object.assign(s, { angle: l.angle, penumbra: l.penumbra, radius: l.radius || 0, target: l.target.getWorldPosition(new THREE.Vector3()).toArray() }); }
+    if (l.isPointLight) s.radius = modelSphere().radius * .02;
+    // K·Shot's spot/point lights have no distance falloff (decay 0); Blender's always fall off with 1/d², so match the brightness on the model
+    if ((l.isPointLight || l.isSpotLight) && !l.decay) { const d = new THREE.Vector3().fromArray(s.position).distanceTo(modelSphere().center); s.intensity *= d * d; }
+    lights.push(s);
+  }
+  const pl = groundG.children[0]; let ground = { mode: 'none' };
+  if (pl && E.ground !== 'none') { pl.geometry.computeBoundingBox(); const b = pl.geometry.boundingBox.clone().applyMatrix4(pl.matrixWorld), sz = b.getSize(new THREE.Vector3()); ground = { mode: E.ground, size: Math.max(sz.x, sz.z, modelSphere().radius * 120), center: [pl.position.x, 0, pl.position.z] }; }
+  const transparent = !!o.alpha || E.bg === 'transparent';
+  const spec = {
+    name: o.name, engine: o.engine, w: o.w, h: o.h, transparent, samples: o.engine === 'eevee' ? Math.min(o.samples, 256) : o.samples,
+    timeLimit: o.limit === 'time' && o.engine === 'cycles' ? o.seconds : 0, denoise: o.denoise !== 'off',
+    bounces: ST.light.bounces, transBounces: ST.light.transBounces, filterGlossy: ST.light.filterGlossy, tone: ST.img.tone, ev: ST.img.ev,
+    camera: { matrix: cam.matrixWorld.elements.slice(), focal: ST.cam.focal, near: cam.near, far: cam.far, dof: !!ST.cam.dof, fStop: ST.cam.fStop, focus: ST.cam.focus, blades: ST.cam.blades },
+    env: { intensity: E.intensity, rotation: E.rotation * DEG, bg: transparent ? 'transparent' : E.bg, bgColor: hx(E.bgColor), bgTop: hx(E.bgTop), bgBottom: hx(E.bgBottom) },
+    lights, ground, blobs: {},
+  };
+  const glb = new Blob([await sceneGLB()]), env = ENV.tex ? envHDR(ENV.tex) : null;
+  spec.blobs.glb = [0, glb.size]; if (env) spec.blobs.env = [glb.size, env.size];
+  const js = new TextEncoder().encode(JSON.stringify(spec)), hd = new DataView(new ArrayBuffer(8)); hd.setUint32(0, 0x3142534b, true); hd.setUint32(4, js.length, true);   // "KSB1"
+  return new Blob([hd.buffer, js, glb, ...(env ? [env] : [])], { type: 'application/octet-stream' });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+async function runBlender(o) {
+  if (!ST.parts.length) { toast('먼저 모델을 불러오세요.'); return null; }
+  if (RENDERING) { toast('이미 렌더 중입니다.'); return null; }
+  const W = o.w, H = o.h, eng = o.engine === 'eevee' ? 'EEVEE' : 'Cycles'; RENDERING = true; RJ.cancel = false;
+  let rec = null, jid = null; const t0 = performance.now(), st = t => { $('rj-st').textContent = t; };
+  renderModal(o, null, o.queue ? `렌더 큐 ${o.queue.i + 1}/${o.queue.n} — ${o.name} (Blender ${eng})` : `Blender ${eng} 렌더 — ${W}×${H}`);
+  const pv = document.createElement('canvas'); pv.width = Math.min(W, 1280); pv.height = Math.round(pv.width * H / W);
+  { const g = pv.getContext('2d'); g.globalAlpha = .35; g.drawImage(canvas, 0, 0, pv.width, pv.height); }
+  pv.style.cssText = 'max-width:100%;max-height:62vh;display:block'; const wrap = document.querySelector('#mbody .rprev'); wrap.innerHTML = ''; wrap.append(pv);
+  try {
+    st('Blender 연결 확인 중…'); const info = await blPing(true);
+    if (!info) throw new Error('Blender에 연결할 수 없습니다. Blender를 켜 두었는지, K·Shot Bridge 애드온이 켜져 있는지, 브라우저의 「로컬 네트워크 액세스」를 허용했는지 확인하세요. (렌더 ▸ Blender 연결 안내)');
+    st('장면 내보내는 중 (모델·소재·라벨·환경)…'); await raf();
+    const body = await blenderPayload(o);
+    if (RJ.cancel) throw new Error('취소됨');
+    st(`Blender로 보내는 중… (${(body.size / 1048576).toFixed(1)}MB)`);
+    const r = await fetch(BL.url + '/render', { method: 'POST', body, headers: { 'Content-Type': 'application/octet-stream' } });
+    if (!r.ok) throw new Error('Blender가 요청을 거부했습니다: ' + (await r.text()));
+    jid = (await r.json()).id; let s = {};
+    for (;;) {
+      await sleep(400);
+      if (RJ.cancel) { fetch(`${BL.url}/job/${jid}/cancel`, { method: 'POST' }).catch(() => { }); throw new Error(s.state === 'rendering' ? '중단됨 — Blender에서 진행 중인 렌더는 Blender 창에서 Esc를 누르면 멈춥니다.' : '취소됨'); }
+      try { s = await (await fetch(`${BL.url}/job/${jid}`, { cache: 'no-store' })).json(); } catch (e) { throw new Error('Blender와 연결이 끊어졌습니다 (Blender가 닫혔나요?)'); }
+      const el = (performance.now() - t0) / 1000, p = s.progress || 0;
+      $('rj-bar').style.width = (p * 100).toFixed(1) + '%';
+      const lbl = { queued: 'Blender 대기열', building: 'Blender: 장면 만드는 중', rendering: `Blender ${eng} 렌더 중` }[s.state] || s.state;
+      st(`${lbl} — ${s.msg || ''} · ${el.toFixed(0)}초 경과${s.device ? ' · ' + s.device : ''}`);
+      if (s.state === 'done') break;
+      if (s.state === 'error' || s.state === 'cancelled') throw new Error(s.error || s.msg || s.state);
+    }
+    st('결과 받는 중…');
+    const png = await (await fetch(`${BL.url}/job/${jid}/image`, { cache: 'no-store' })).blob(), bmp = await createImageBitmap(png);
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; cv.getContext('2d').drawImage(bmp, 0, 0, W, H); bmp.close?.();
+    { const g = pv.getContext('2d'); g.globalAlpha = 1; g.clearRect(0, 0, pv.width, pv.height); g.drawImage(cv, 0, 0, pv.width, pv.height); }
+    const out = postProcess(cv), type = o.format === 'jpg' ? 'image/jpeg' : o.format === 'webp' ? 'image/webp' : 'image/png';
+    if (o.format === 'jpg') { const g = out.getContext('2d'); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H); }
+    const blob = await canvasBlob(out, type, .95), name = `${o.name}.${o.format}`, secs = (performance.now() - t0) / 1000;
+    let passes = [];
+    if (o.passes && o.passes.length) { st('렌더 패스 만드는 중…'); await raf(); passes = await renderPasses(W, H, renderCamera(W, H), o.passes, o.name); }
+    rec = { url: URL.createObjectURL(blob), blob, name, w: W, h: H, samples: s.samples || o.samples, time: secs, at: new Date(), passes, engine: `Blender ${eng}` };
+    ST.renders.unshift(rec); if (ST.renders.length > 40) URL.revokeObjectURL(ST.renders.pop().url);
+    $('rj-bar').style.width = '100%'; st(`완료 — Blender ${eng}${s.device ? ' (' + s.device + ')' : ''} · Blender 렌더 ${s.seconds ?? '?'}초 · 전체 ${secs.toFixed(1)}초${passes.length ? ` · 패스 ${passes.length}개` : ''}`);
+    if (!o.queue) await renderDone(rec);
+  } catch (e) {
+    console.error(e); st('렌더 실패: ' + (e.message || e)); const f = $('mfoot'); f.innerHTML = ''; f.style.display = 'flex';
+    f.append(el('button', { class: 'btn', onclick: () => { RENDERING = false; showBlenderHelp(); } }, 'Blender 연결 안내'), el('button', { class: 'btn', onclick: closeModal }, '닫기'));
+  } finally { RENDERING = false; markScene(); }
+  return rec;
+}
+function showBlenderHelp() {
+  const stat = el('div', { class: 'note', style: 'font-weight:600' }, '확인 중…');
+  const check = async () => { stat.textContent = '확인 중…'; stat.textContent = blStatusText(await blPing(true)); };
+  const b = el('div', { style: 'max-width:600px;line-height:1.6' });
+  b.innerHTML = `<p>설치된 Blender(4.2 이상, 5.3 권장)로 최종 렌더를 하면 브라우저보다 빠르고 품질이 높습니다. 처음 한 번만 설정하면 됩니다.</p>
+  <ol style="padding-left:20px;margin:8px 0">
+  <li><b>애드온 내려받기</b> — 아래 [애드온 내려받기]를 눌러 <code>kshot_bridge.zip</code>을 저장합니다 (압축을 풀지 마세요).</li>
+  <li><b>Blender에 설치</b> — Blender의 <b>편집 ▸ 환경 설정 ▸ 확장 기능</b>(Edit ▸ Preferences ▸ Get Extensions)에서 오른쪽 위 <b>⌄</b> 메뉴 ▸ <b>디스크에서 설치…</b>(Install from Disk…)로 zip 파일을 고릅니다. zip 파일을 Blender 창에 끌어다 놓아도 됩니다.</li>
+  <li><b>확인</b> — 속성 패널 ▸ <b>렌더</b> 탭 아래 <b>K·Shot 연결</b>에 "실행 중"이 보이면 끝입니다.</li>
+  <li><b>렌더</b> — K·Shot의 [렌더] 창에서 엔진을 <b>Blender EEVEE</b>(빠름) 또는 <b>Blender Cycles</b>(고품질)로 고릅니다. 브라우저가 <b>"로컬 네트워크의 기기에 액세스"</b> 권한을 물으면 <b>허용</b>하세요. 실수로 차단했다면 주소창 왼쪽 아이콘 ▸ <b>사이트 설정</b> ▸ <b>로컬 네트워크 액세스</b>를 <b>허용</b>으로 바꾸세요.</li>
+  </ol>
+  <p class="note">다음부터는 Blender만 켜 두면 됩니다(최소화해도 됨). 통신은 이 PC 안(127.0.0.1:8765)에서만 이뤄집니다. Blender로 넘어간 장면은 Blender의 <b>K·Shot</b> 장면에 그대로 남아 직접 손볼 수도 있습니다. Cycles는 지원되는 그래픽 카드(NVIDIA·AMD·인텔 Arc)가 있으면 자동으로 GPU를 쓰고, 없으면 CPU와 AI 노이즈 제거로 렌더합니다.</p>`;
+  b.append(stat);
+  showModal('Blender로 렌더하기 — 연결 안내', b, [['연결 확인', check], ['애드온 내려받기', () => download('./blender/kshot_bridge.zip', 'kshot_bridge.zip')], ['닫기', closeModal, 'pri']]);
+  check();
+}
+
+/* =========================================================
    SMALL DOM HELPERS
    ========================================================= */
 /* Element.append would print "null"/"false" for optional controls: skip them everywhere in this app */
@@ -2367,10 +2540,10 @@ function showModal(title, html, buttons = []) {
 }
 function closeModal() { if (RENDERING) { RJ.cancel = true; return; } $('modal').style.display = 'none'; }
 $('mclose').onclick = closeModal; $('modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal' && !RENDERING) closeModal(); });
-const RO = { name: '', format: 'png', samples: 256, limit: 'samples', seconds: 60, denoise: navigator.gpu ? 'ai' : 'basic', alpha: false, scale: 1, passes: [] };
+const RO = { engine: (() => { try { return localStorage.getItem('kshot-engine') || 'kshot'; } catch (e) { return 'kshot'; } })(), name: '', format: 'png', samples: 256, limit: 'samples', seconds: 60, denoise: navigator.gpu ? 'ai' : 'basic', alpha: false, scale: 1, passes: [] };
 function openRenderDialog(queue) {
   if (!ST.parts.length) return toast('먼저 모델을 불러오세요.');
-  if (!PT) return toast('패스 트레이서를 불러오지 못해 최종 렌더를 할 수 없습니다.');
+  if (!PT && RO.engine === 'kshot') RO.engine = 'eevee';
   const qList = queue ? ST.studios.filter(x => x.queue) : null; if (queue && !qList.length) return toast('렌더 큐에 넣을 스튜디오를 체크하세요.');
   RO.name = `${(ST.model?.name || 'render').replace(/[^\w가-힣 .-]/g, '_')} ${new Date().toLocaleTimeString('ko-KR', { hour12: false }).replace(/:/g, '')}`;
   RO.alpha = ST.env.bg === 'transparent';
@@ -2380,6 +2553,12 @@ function openRenderDialog(queue) {
     ? selectRow('샘플 수', [[64, '64 · 초안'], [128, '128 · 빠름'], [256, '256 · 보통'], [512, '512 · 좋음'], [1024, '1024 · 높음'], [2048, '2048 · 최고'], [4096, '4096 · 유리·보석']], () => RO.samples, v => RO.samples = +v)
     : selectRow('최대 시간', [[15, '15초'], [30, '30초'], [60, '1분'], [120, '2분'], [300, '5분'], [600, '10분'], [1800, '30분']], () => RO.seconds, v => RO.seconds = +v)); }; drawQual();
   const passBox = el('div', { class: 'btns' }); for (const [k, n] of Object.entries(PASSES)) { const c = el('input', { type: 'checkbox' }); c.checked = RO.passes.includes(k); c.addEventListener('change', () => { RO.passes = c.checked ? [...RO.passes, k] : RO.passes.filter(x => x !== k); }); passBox.append(el('label', { style: 'display:flex;gap:4px;align-items:center;margin-right:8px;cursor:pointer' }, c, n)); }
+  const blStat = el('div', { class: 'note', style: 'font-weight:600' }), engNote = el('div', { class: 'note' });
+  const drawEng = () => { engNote.textContent = RO.engine === 'kshot' ? '브라우저 안의 패스 트레이서로 렌더합니다. 별도 설치가 필요 없습니다.' : RO.engine === 'eevee' ? 'EEVEE: 내장 그래픽에서도 빠릅니다 (보통 수 초~수십 초). 샘플은 64~128이면 충분합니다.' : 'Cycles: 광선 추적 고품질. 지원 GPU가 없으면 CPU로 렌더하고 AI 노이즈 제거(OIDN)를 씁니다.';
+    blStat.style.display = RO.engine === 'kshot' ? 'none' : ''; if (RO.engine !== 'kshot') { blStat.textContent = 'Blender 연결 확인 중…'; blPing(true).then(i => { blStat.textContent = blStatusText(i); blStat.style.color = i ? 'var(--ok, #3fb950)' : '#e5534b'; }); } };
+  b.append(sec('렌더 엔진', segRow('엔진', [['kshot', 'K·Shot'], ['eevee', 'Blender EEVEE'], ['cycles', 'Blender Cycles']], () => RO.engine, v => { RO.engine = v; try { localStorage.setItem('kshot-engine', v); } catch (e) { } drawEng(); }),
+    engNote, blStat, el('div', { class: 'btns' }, el('button', { class: 'btn', onclick: () => showBlenderHelp() }, 'Blender 연결 안내 · 애드온 받기'))));
+  drawEng();
   b.append(sec(queue ? `렌더 큐 — 스튜디오 ${qList.length}개` : '출력', queue ? note(qList.map(x => x.name).join(' · ')) : row('파일 이름', nameIn), segRow('형식', [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP']], () => RO.format, v => { RO.format = v; }),
     queue ? note('해상도는 각 스튜디오의 이미지 설정을 따르고, 아래 배율이 곱해집니다.') : row('해상도', sizeLbl, el('span', { style: 'color:var(--tx3)' }, '(이미지 탭에서 변경)')),
     segRow('배율', [[.5, '×0.5'], [1, '×1'], [2, '×2']], () => RO.scale, v => { RO.scale = +v; upd(); })),
@@ -2390,6 +2569,7 @@ function openRenderDialog(queue) {
     sec('렌더 패스 (후작업용)', passBox, note('패스를 고르면 본 이미지와 함께 ZIP으로 저장됩니다. 클라운·소재 ID는 포토샵에서 부품별 선택 영역을 만들 때 씁니다.')));
   showModal(queue ? '렌더 큐' : '렌더', b, [['취소', closeModal], [queue ? '큐 렌더 시작' : '렌더 시작', () => {
     const w = Math.round(ST.img.w * RO.scale), h = Math.round(ST.img.h * RO.scale); if (w * h > 8192 * 8192) return toast('해상도가 너무 큽니다.');
+    if (RO.engine === 'kshot' && !PT) return toast('패스 트레이서를 불러오지 못했습니다. Blender 엔진을 쓰세요.');
     const o = { ...RO, name: RO.name || 'render', w, h, alpha: RO.alpha && RO.format !== 'jpg', passes: [...RO.passes] };
     if (queue) runQueue(qList, o); else runRender(o); }, 'pri']]);
 }
@@ -2463,7 +2643,7 @@ const CMD = {
   togglelib: () => showLib($('main').classList.contains('nolib')), toggleproj: () => showProj($('main').classList.contains('noproj')),
   help: () => showHelp(), hidesel: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) setVisible([p], false); }, showall: () => setVisible(ST.parts, true), isolate: () => isolateSel(),
   envhdr: () => $('hdrIn').click(), rhinoopen: () => window.open('../3d-modeling/', '_blank'),
-  anim: () => openAnimDialog(), gpuinfo: () => showGPU(), queue: () => { ST.ptab = 'studio'; showProj(true); renderProj(); }, move: () => setMoveTool(!ST.moveTool), highlight: () => setTool(ST.tool === 'highlight' ? null : 'highlight'),
+  anim: () => openAnimDialog(), gpuinfo: () => showGPU(), blender: () => showBlenderHelp(), queue: () => { ST.ptab = 'studio'; showProj(true); renderProj(); }, move: () => setMoveTool(!ST.moveTool), highlight: () => setTool(ST.tool === 'highlight' ? null : 'highlight'),
   guides: () => { const o = ['none', 'thirds', 'golden', 'center', 'diag']; ST.guide = o[(o.indexOf(ST.guide) + 1) % o.length]; drawGuides(); syncToolbar(); toast('구도 가이드: ' + { none: '없음', thirds: '3분할', golden: '황금비', center: '중앙', diag: '대각선' }[ST.guide]); scheduleSave(); },
   label: () => { if (!ST.sel) return toast('라벨을 붙일 부품을 먼저 선택하세요 — 또는 이미지 파일을 부품 위로 끌어다 놓으세요.'); pickLabelImage(); },
   copymat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) copyMaterial(p); else toast('부품을 선택하세요.'); }, pastemat: () => { const p = ST.parts.find(x => x.id === ST.sel); if (p) pasteMaterial(p); else toast('부품을 선택하세요.'); },
@@ -2474,7 +2654,7 @@ const MENUS = {
   edit: () => [['실행 취소', 'undo', 'Ctrl+Z'], ['다시 실행', 'redo', 'Ctrl+Y'], '-', ['소재 복사', 'copymat', 'Ctrl+C / Shift+클릭'], ['소재 붙여넣기 (연결)', 'pastemat', 'Ctrl+V / Shift+우클릭'], ['라벨 추가…', 'label'], '-', ['이동 도구', 'move', 'T', ST.moveTool], ['선택 부품 숨기기', 'hidesel', 'H'], ['선택 부품만 보기', 'isolate'], ['모두 보이기', 'showall', 'Shift+H']],
   env: () => [['하이라이트 지정', 'highlight'], '-', ...STUDIOS.map(s => [s.name, () => setEnvFromItem({ src: 'studio', id: s.id, name: s.name, cat: 'studio' }), '', ST.env.kind === 'studio' && ST.env.id === s.id]), '-', ['HDRI 파일 불러오기…', 'envhdr'], ['사진 HDRI 라이브러리', () => { LIB.tab = 'env'; LIB.cat.env = 'hdri'; showLib(true); renderLib(); }]],
   cam: () => [['모델에 맞추기', 'fit', 'F'], '-', ...[['iso', '아이소 (오른쪽)'], ['iso2', '아이소 (왼쪽)'], ['front', '정면'], ['back', '후면'], ['left', '좌측'], ['right', '우측'], ['top', '위']].map(([k, n]) => [n, () => stdView(k)]), '-', ['초점 선택', 'focuspick'], ['카메라 잠금', 'camlock', '', ST.cam.locked], ...(ST.cam.saved.length ? ['-', ...ST.cam.saved.map((c, i) => [c.name, () => { ST.cam.cur = i; camRestore(c); }])] : [])],
-  render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거 켜기·끄기', 'denoise', '', ST.img.denoiseMode !== 'off']],
+  render: () => [['렌더…', 'render', 'Ctrl+P'], ['턴테이블 애니메이션…', 'anim'], ['렌더 큐 (스튜디오)', 'queue'], ['렌더 결과', 'gallery'], ['Blender로 렌더하기 (연결 안내)', 'blender'], '-', ['실시간 렌더 일시정지', 'pause', '', ST.paused], ['성능 모드', 'perf', '', ST.mode === 'raster'], ['노이즈 제거 켜기·끄기', 'denoise', '', ST.img.denoiseMode !== 'off']],
   view: () => [['라이브러리', 'togglelib', 'M', !$('main').classList.contains('nolib')], ['프로젝트', 'toggleproj', 'Space', !$('main').classList.contains('noproj')], '-', ['구도 가이드 바꾸기', 'guides', 'G'], ['스크린샷', 'shot', 'P']],
   help: [['사용법 · 단축키', 'help'], ['그래픽 카드 (GPU) 정보', 'gpuinfo'], ['K·Rhino 열기', 'rhinoopen']],
 };
@@ -2565,7 +2745,7 @@ if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').sty
 applyLightSettings(); applyCamProps();
 AS.ready = true; renderLib(); renderProj(); syncToolbar();
 if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
-window.KSHOT = { ST, scene, camera, renderer, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, aiDenoiseImage, AI, get pt() { return pt; } };
+window.KSHOT = { ST, scene, camera, renderer, presetDef, assignDef, blenderPayload, blPing, runBlender, applyEnv, threePointLights, buildLights, rebuildGround, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, aiDenoiseImage, AI, get pt() { return pt; } };
 frame();
 if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); importFromRhino(); }
 </script>

@@ -25,6 +25,11 @@ K·Rhino 3D(`../3d-modeling`)에서 만든 모델을 받아 렌더링만 하는 
 - **턴테이블**: 360° 인터랙티브 뷰어(HTML), WebM 동영상, 프레임 PNG
 - 자동 저장, `.kshot.json` 프로젝트 파일
 
+**Blender로 렌더 (선택)**
+- [렌더] 창에서 엔진을 **Blender EEVEE**(빠름) 또는 **Blender Cycles**(고품질)로 고르면, 이 PC에 설치된 Blender가 렌더하고 결과가 K·Shot으로 돌아옵니다.
+- 모델·소재·라벨(glTF), 환경 HDRI·회전·세기, 배경(환경·단색·그라데이션·투명), 카메라·피사계 심도, 조명, 접지 그림자(Cycles는 실제 광선 추적 그림자), 톤 매핑·노출이 그대로 넘어갑니다. 이미지 스타일과 렌더 패스는 K·Shot에서 덧입힙니다.
+- 처음 한 번 `blender/kshot_bridge.zip` 애드온을 Blender(4.2 이상, 5.3.1에서 검증)에 설치합니다. 자세한 내용은 [`blender/README.md`](blender/README.md).
+
 PC 데스크톱 브라우저(Chrome·Edge, WebGL2 · AI 노이즈 제거는 WebGPU) 전용입니다. 고성능(외장) GPU를 요청하고, 하단 상태 표시줄의 **GPU** 항목에서 실제로 쓰는 그래픽 카드와 바꾸는 방법을 볼 수 있습니다. 화면·최종 렌더·AI 가이드·렌더 패스가 GPU 연결 하나를 같이 써서 그래픽 메모리를 두 번 쓰지 않습니다.
 
 AI 노이즈 제거 코드와 Intel OIDN 모델 가중치는 `vendor/`에 함께 들어 있습니다 (MIT · Apache 2.0, 출처와 라이선스는 `vendor/README.md`).
