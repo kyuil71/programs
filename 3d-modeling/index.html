@@ -39,7 +39,7 @@ body[data-theme=dark] .ic{filter:invert(.9) hue-rotate(180deg) saturate(1.3)}
 .sep{width:1px;height:22px;background:var(--bd);margin:0 4px;flex:none}
 /* main */
 #main{display:grid;grid-template-columns:auto 1fr 272px;min-height:0}
-#sidebar{display:grid;grid-template-columns:28px 28px;grid-auto-rows:28px;gap:1px;align-content:start;padding:4px 3px;background:var(--ui);border-right:1px solid var(--bd);overflow-y:auto;scrollbar-width:thin}
+#sidebar{display:grid;grid-template-columns:28px 28px;grid-auto-rows:28px;gap:1px;align-content:start;padding:4px 3px;position:relative;background:var(--ui);border-right:1px solid var(--bd);overflow-y:auto;scrollbar-width:thin}
 #vparea{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--vp)}
 #vpwrap{position:relative;flex:1;min-height:0;overflow:hidden;touch-action:none}
 #cv{position:absolute;left:0;top:0;display:block}
@@ -99,7 +99,7 @@ body[data-theme=dark] .vtitle{color:#ddd;background:#00000050}body[data-theme=da
 #sweepdlg .sd-info{padding:6px 10px;font-size:11px;opacity:.85;min-height:28px}#sweepdlg .sd-b{display:flex;gap:6px;justify-content:flex-end;padding:4px 10px 0}
 #sweepdlg button{padding:4px 14px;border:1px solid var(--bd,#aaa);border-radius:4px;background:var(--ui,#eee);color:inherit;cursor:pointer}#sweepdlg button.pri{background:#2b6fd6;color:#fff;border-color:#2b6fd6}
 #fstoast{position:fixed;left:50%;top:64px;transform:translateX(-50%);z-index:9999;background:rgba(20,20,20,.86);color:#fff;font:600 14px system-ui,sans-serif;padding:10px 18px;border-radius:8px;opacity:0;pointer-events:none;transition:opacity .3s}#fstoast.show{opacity:1}
-</style>
+.tb.fly{position:relative}.flytri{position:absolute;right:1px;bottom:1px;width:0;height:0;border-left:5px solid transparent;border-bottom:5px solid var(--tx2);opacity:.75;pointer-events:none}.tb.fly:hover .flytri{border-bottom-color:var(--ac);opacity:1}#flyout{position:fixed;z-index:60;background:var(--ui);border:1px solid var(--bd);border-radius:5px;box-shadow:0 6px 18px rgba(0,0,0,.22);padding:3px 4px 4px}#flyout .fly-h{font-size:10.5px;color:var(--tx2);padding:1px 3px 3px;white-space:nowrap}#flyout .fly-row{display:flex;gap:1px}#flyout .tb.cur{border-color:var(--bd)}.sbarrow{grid-column:1/-1;position:sticky;z-index:2;height:18px;border:1px solid var(--bd);border-radius:3px;background:var(--ui);color:var(--tx2);font-size:9px;line-height:1;cursor:pointer;padding:0;box-shadow:0 0 6px var(--ui)}.sbarrow:hover{color:var(--ac);border-color:var(--ac)}.sbarrow.up{top:0;order:-1}.sbarrow.dn{bottom:0}</style>
 <script type="importmap">{"imports":{"three":"../vendor/three-0.170.0/build/three.module.js","three/addons/":"../vendor/three-0.170.0/examples/jsm/"}}</script>
 </head>
 <body data-theme="light">
@@ -3692,7 +3692,30 @@ const TABS = {
   'Render Tools': ['SendToKShot', '|', 'Rendered', 'ViewCaptureToFile', 'Properties'],
   'Drafting': ['Dim', 'Distance', 'Length', 'Area', 'BoundingBox', 'What'],
 };
-const SIDEBAR = ['_sel', 'Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', 'FilletCrv', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Plane', 'ExtrudeCrv', 'ExtrudeSrf', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', 'PlanarSrf', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'SubDBox', 'SubDSphere', 'ToNURBS', 'Move', 'Copy', 'Rotate', 'Scale', 'Mirror', 'Array', 'PointsOn', 'Rebuild', 'Dim', 'Distance', 'Delete', 'Gumball'];
+// Left tool bar in Rhino 8's "Main" sidebar layout: two columns, related tools share one button with a fly-out
+// (small corner triangle). Click = the shown tool; right-click, long press or the triangle = the fly-out; the tool last
+// picked from a fly-out becomes that button's tool (remembered).
+const SIDEBAR = [
+  ['_sel'], ['Point'],
+  ['Polyline', 'Line'], ['Curve', 'InterpCrv'],
+  ['Circle', 'Circle2Pt', 'Circle3Pt'], ['Ellipse'],
+  ['Arc', 'Arc3Pt'], ['Rectangle'],
+  ['Polygon'], ['FilletCrv', 'Offset', 'Rebuild'],                                                     // Curve Tools
+  ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3'],               // Surface Creation
+  ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Pipe', 'ExtrudeSrf'],                                // Solid Creation
+  ['BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'Cap', 'Shell', 'MakeSolid'],           // Solid Tools
+  ['FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge'],                          // Fillet / Chamfer edges
+  ['SubDBox', 'SubDSphere', 'ToNURBS'], ['Join'],
+  ['Explode'], ['Trim'],
+  ['Split'], ['PointsOn'],
+  ['Move', 'Copy', 'Mirror'], ['Rotate'],
+  ['Scale'], ['Array'],
+  ['Distance', 'Dim'], ['Delete'],
+  ['Gumball']];
+const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
+let FLY_PICK = {}; try { FLY_PICK = JSON.parse(localStorage.getItem('k-rhino-flyout') || '{}') || {}; } catch (e) { }
+const flyShown = g => { const p = FLY_PICK[g[0]]; return p && g.includes(p) && CMD[p] ? p : g[0]; };
+const sideBtn = (g, gi) => { const c = flyShown(g); if (g.length === 1) return btn(c); return `<button class="tb fly" data-c="${c}" data-g="${gi}" title="${c} — ${CMD[c].ko}\n(오른쪽 클릭·길게 누르기·모서리 ▸: ${FLY_GROUP[g[0]] || ''} 도구 ${g.length}개)">${ICON(CMD[c].ic)}<i class="flytri"></i></button>`; };
 let curTab = 'Standard';
 const btn = n => n === '|' ? '<i class="sep"></i>' : n === '_sel' ? `<button class="tb" data-c="_sel" title="Select (Esc)">${ICON('select')}</button>` : `<button class="tb" data-c="${n}" title="${n} — ${CMD[n].ko}">${ICON(CMD[n].ic)}</button>`;
 function buildChrome() {
@@ -3701,10 +3724,39 @@ function buildChrome() {
   $('tbtabs').innerHTML = Object.keys(TABS).map(t => `<div class="tab${t === curTab ? ' on' : ''}" data-t="${t}">${t}</div>`).join('');
   $('tbtabs').querySelectorAll('.tab').forEach(el => el.onclick = () => { curTab = el.dataset.t; buildChrome(); });
   $('toolbar').innerHTML = TABS[curTab].map(btn).join('');
-  $('sidebar').innerHTML = SIDEBAR.map(btn).join('');
+  $('sidebar').innerHTML = `<button class="sbarrow up" title="위로">▲</button>` + SIDEBAR.map(sideBtn).join('') + `<button class="sbarrow dn" title="아래로">▼</button>`;
   document.querySelectorAll('button.tb[data-c]').forEach(b => b.onclick = () => { const c = b.dataset.c; if (c === '_sel') { escape(); return; } runCommand(c); });
   document.querySelectorAll('button.tb[data-nav]').forEach(b => b.onclick = () => { S.nav = S.nav === b.dataset.nav ? 'select' : b.dataset.nav; updateUI(); });
   document.querySelectorAll('button.tb[data-x]').forEach(b => b.onclick = () => { const x = b.dataset.x; if (x === 'esc') escape(); else if (x === 'enter') rightClick(); else document.body.classList.toggle('panel-open'); });
+  wireSidebar();
+}
+function openFly(b) {
+  closeFly(); const g = SIDEBAR[+b.dataset.g]; if (!g) return; const r = b.getBoundingClientRect(), el = document.createElement('div'); el.id = 'flyout';
+  el.innerHTML = `<div class="fly-h">${FLY_GROUP[g[0]] || ''}</div><div class="fly-row">${g.map(c => `<button class="tb${c === b.dataset.c ? ' cur' : ''}" data-fc="${c}" title="${c} — ${CMD[c].ko}">${ICON(CMD[c].ic)}</button>`).join('')}</div>`;
+  document.body.appendChild(el); el.style.left = (r.right + 3) + 'px'; el.style.top = Math.min(r.top - 18, innerHeight - el.offsetHeight - 4) + 'px';
+  el.querySelectorAll('button[data-fc]').forEach(x => x.onclick = () => { const c = x.dataset.fc; FLY_PICK[g[0]] = c; try { localStorage.setItem('k-rhino-flyout', JSON.stringify(FLY_PICK)); } catch (e) { }
+    b.dataset.c = c; b.innerHTML = ICON(CMD[c].ic) + '<i class="flytri"></i>'; b.title = `${c} — ${CMD[c].ko}\n(오른쪽 클릭·길게 누르기·모서리 ▸: ${FLY_GROUP[g[0]] || ''} 도구 ${g.length}개)`; closeFly(); runCommand(c); });
+  el.addEventListener('pointerdown', e => e.stopPropagation());
+}
+function closeFly() { document.getElementById('flyout')?.remove(); }
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#flyout') && !e.target.closest('button.fly')) closeFly(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('flyout')) closeFly(); }, true);
+function wireSidebar() {
+  const sb = $('sidebar');
+  sb.querySelectorAll('button.fly').forEach(b => {
+    let t = 0, longed = false;
+    b.onpointerdown = e => { if (e.button !== 0) return; longed = false; const r = b.getBoundingClientRect();
+      if (e.clientX > r.right - 10 && e.clientY > r.bottom - 10) { longed = true; openFly(b); return; }   // the corner triangle
+      t = setTimeout(() => { longed = true; openFly(b); }, 380); };
+    b.onpointerup = b.onpointerleave = () => clearTimeout(t);
+    b.oncontextmenu = e => { e.preventDefault(); clearTimeout(t); document.getElementById('flyout') ? closeFly() : openFly(b); };
+    b.onclick = e => { if (longed) { e.preventDefault(); e.stopImmediatePropagation(); longed = false; return; } closeFly(); runCommand(b.dataset.c); };
+  });
+  // ▲▼ only when the window is too short for every button (mouse wheel scrolls too)
+  const up = sb.querySelector('.sbarrow.up'), dn = sb.querySelector('.sbarrow.dn'), step = () => 29 * 3;
+  up.onclick = () => sb.scrollBy({ top: -step(), behavior: 'smooth' }); dn.onclick = () => sb.scrollBy({ top: step(), behavior: 'smooth' });
+  const upd = () => { const over = sb.scrollHeight > sb.clientHeight + 2; up.style.display = over && sb.scrollTop > 2 ? '' : 'none'; dn.style.display = over && sb.scrollTop + sb.clientHeight < sb.scrollHeight - 2 ? '' : 'none'; };
+  sb.onscroll = upd; if (sb._ro) sb._ro.disconnect(); sb._ro = new ResizeObserver(upd); sb._ro.observe(sb); requestAnimationFrame(upd);
 }
 const menuEl = $('menu');
 function openMenu(anchor, items, at) {
@@ -3751,10 +3803,6 @@ function viewMenu(el, i) {
   openMenu(el, items);
 }
 new ResizeObserver(() => layoutViews()).observe(wrap);
-// Left tool bar: add columns when the window is too short to show every tool (on laptop screens the lower tools were
-// hidden below the fold behind an almost invisible scroll bar, so they could not be clicked).
-function fitSidebar() { const sb = $('sidebar'); if (!sb || !sb.clientHeight) return; const n = sb.children.length, rows = Math.max(4, Math.floor((sb.clientHeight - 8 + 1) / 29)), cols = Math.max(2, Math.ceil(n / rows)), want = `repeat(${cols}, 28px)`; if (sb.style.gridTemplateColumns !== want) { sb.style.gridTemplateColumns = want; requestAnimationFrame(() => layoutViews()); } }
-new ResizeObserver(fitSidebar).observe($('sidebar'));
 
 /* =========================================================
    PANELS / STATUS
