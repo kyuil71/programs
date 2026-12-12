@@ -2100,7 +2100,25 @@ function restore(st) { S.objs = st.objs.slice(); S.layers = st.layers; S.cur = M
 function commitAdd(objs, msg) { checkpoint(); const ids = []; for (const o of [].concat(objs)) if (o) ids.push(addObj(o).id); S.lastCreated = ids; sync(); updateUI(); if (msg) log(msg); return ids; }
 let _as = 0;
 let _docDirty = false; function autosave() { _docDirty = true; if (typeof scheduleSave === 'function') scheduleSave(); }
-function serialize() { return JSON.stringify({ app: 'K-Rhino', version: 1, name: S.docName, layers: S.layers, cur: S.cur, objs: S.objs, nextId: S.nextId }); }
+// Same JSON as JSON.stringify of the whole document, but large arrays (mesh vertices, normals, control nets…) are
+// stringified once and reused: objects are replaced, never edited in place, so an unchanged array keeps its text.
+// Without this every autosave re-encoded the whole model and froze the window for ~1 s on mesh-heavy models.
+const _jsonCache = new WeakMap(), _JTOK = '@@KJ~' + Math.random().toString(36).slice(2);
+function bigJSON(v) {
+  const n = v.length, c = _jsonCache.get(v), a = v[0], m = v[n >> 1], z = v[n - 1];
+  if (c && c.n === n && c.a === a && c.m === m && c.z === z) return c.j;
+  const j = JSON.stringify(v); _jsonCache.set(v, { n, a, m, z, j }); return j;
+}
+function objJSON(o) {
+  const parts = [];
+  const s = JSON.stringify(o, function (k, v) { if (k !== '' && v && typeof v === 'object' && (Array.isArray(v) || ArrayBuffer.isView(v)) && v.length >= 256) { parts.push(bigJSON(v)); return _JTOK; } return v; });
+  if (!parts.length) return s;
+  const bits = s.split('"' + _JTOK + '"'); let out = bits[0]; for (let i = 1; i < bits.length; i++) out += parts[i - 1] + bits[i]; return out;
+}
+function serialize() {
+  const head = JSON.stringify({ app: 'K-Rhino', version: 1, name: S.docName, layers: S.layers, cur: S.cur });
+  return head.slice(0, -1) + ',"objs":[' + S.objs.map(objJSON).join(',') + '],"nextId":' + JSON.stringify(S.nextId) + '}';
+}
 function migrate(o) {
   if (o.type === 'brep' && o.pos) return { ...o, type: 'mesh' };
   if (o.type === 'curve' && o.kind === 'dense') return { ...o, kind: 'poly' };
@@ -3733,6 +3751,10 @@ function viewMenu(el, i) {
   openMenu(el, items);
 }
 new ResizeObserver(() => layoutViews()).observe(wrap);
+// Left tool bar: add columns when the window is too short to show every tool (on laptop screens the lower tools were
+// hidden below the fold behind an almost invisible scroll bar, so they could not be clicked).
+function fitSidebar() { const sb = $('sidebar'); if (!sb || !sb.clientHeight) return; const n = sb.children.length, rows = Math.max(4, Math.floor((sb.clientHeight - 8 + 1) / 29)), cols = Math.max(2, Math.ceil(n / rows)), want = `repeat(${cols}, 28px)`; if (sb.style.gridTemplateColumns !== want) { sb.style.gridTemplateColumns = want; requestAnimationFrame(() => layoutViews()); } }
+new ResizeObserver(fitSidebar).observe($('sidebar'));
 
 /* =========================================================
    PANELS / STATUS
@@ -4027,12 +4049,16 @@ async function saveNow(sync = false) {
   if (!AS.ready) return; clearTimeout(AS.t); AS.t = 0;
   const snap = asSnapshot(); AS.lastUi = JSON.stringify(snap.ui); _docDirty = false;
   // localStorage copy too when small: it is written synchronously, so it also survives a tab being killed mid-write
-  try { const txt = JSON.stringify(snap); if (txt.length < 3.5e6) localStorage.setItem('k-rhino-autosave2', txt); else localStorage.removeItem('k-rhino-autosave2'); } catch (e) { }
-  if (sync) { idbPut('autosave', snap).catch(() => { }); }
-  else { try { await idbPut('autosave', snap); } catch (e) { } }
+  try { if (snap.doc.length < 3.4e6) { const txt = JSON.stringify(snap); if (txt.length < 3.5e6) localStorage.setItem('k-rhino-autosave2', txt); else localStorage.removeItem('k-rhino-autosave2'); } else localStorage.removeItem('k-rhino-autosave2'); } catch (e) { }   // big models: skip re-encoding the whole document just to find it too large
+  // the whole model is written only when it changed; a view/UI change writes a small record (the model can be 100+ MB)
+  const docChanged = snap.doc !== AS.savedDoc, key = docChanged ? 'autosave' : 'autosave-ui', rec = docChanged ? snap : { savedAt: snap.savedAt, edited: snap.edited, ui: snap.ui };
+  if (sync) { idbPut(key, rec).catch(() => { }); if (docChanged) AS.savedDoc = snap.doc; }
+  else { try { await idbPut(key, rec); if (docChanged) AS.savedDoc = snap.doc; } catch (e) { } }
   AS.at = snap.savedAt; const el = $('st-saved'); if (el) { el.textContent = '자동 저장 ' + new Date(AS.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); el.classList.remove('busy'); }
 }
-function scheduleSave() { if (!AS.ready) return; const el = $('st-saved'); if (el) el.classList.add('busy'); clearTimeout(AS.t); AS.t = setTimeout(() => saveNow(), 700); }
+function scheduleSave() { if (!AS.ready) return; const el = $('st-saved'); if (el) el.classList.add('busy'); clearTimeout(AS.t); AS.t = setTimeout(idleSave, 700); }
+// save when the user is not in the middle of a click/drag, in idle time
+function idleSave() { if (ptr.down) { AS.t = setTimeout(idleSave, 400); return; } const go = () => saveNow(); if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 1500 }); else go(); }
 setInterval(() => { if (!AS.ready || AS.t) return; if (_docDirty || JSON.stringify(uiState()) !== AS.lastUi) scheduleSave(); }, 1500);
 window.addEventListener('beforeunload', () => saveNow(true));
 window.addEventListener('pagehide', () => saveNow(true));
@@ -4040,6 +4066,8 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 async function loadAutosave() {
   let snap = null;
   try { snap = await idbGet('autosave'); } catch (e) { }
+  try { const u = await idbGet('autosave-ui'); if (snap && u && (u.savedAt || 0) > (snap.savedAt || 0)) snap = { ...snap, ui: u.ui, savedAt: u.savedAt, edited: snap.edited || u.edited }; } catch (e) { }
+  if (snap) AS.savedDoc = snap.doc;
   // the localStorage copy is written synchronously on close, so it can be newer than the IndexedDB one: take the newest
   try { const t = localStorage.getItem('k-rhino-autosave2'); if (t) { const l = JSON.parse(t); if (!snap || (l.savedAt || 0) > (snap.savedAt || 0)) snap = l; } } catch (e) { }
   if (!snap) { try { const t = localStorage.getItem('k-rhino-autosave'); if (t) { const d = JSON.parse(t); if (d.name !== 'CMF Demo') snap = { doc: t, ui: null, edited: true }; } } catch (e) { } }   // v1 autosave
@@ -4092,6 +4120,14 @@ async function buildDemo() {
    INIT
    ========================================================= */
 buildChrome(); buildStatus(); buildGrids(); layoutViews(); setPrompt(); applyEnvironment();
+// The graphics card can drop this page's WebGL context (driver reset, GPU memory pressure from another heavy 3D tab such as
+// K·Shot, laptop GPU switching). three.js rebuilds buffers and textures itself; render-target content (the reflection
+// environment) has to be made again. Without this the viewports froze and clicks/commands looked dead.
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); log('ⓘ 그래픽 카드 연결이 잠시 끊겼습니다 — 복구 중… (명령은 계속 받을 수 있습니다)'); }, false);
+canvas.addEventListener('webglcontextrestored', () => {
+  try { for (const k in _envCache) { try { _envCache[k].dispose(); } catch (e) { } delete _envCache[k]; } applyEnvironment(); } catch (e) { console.error(e); }
+  _thumbs.clear(); layoutViews(); updateUI(); redraw(); log('그래픽이 복구되었습니다.');
+}, false);
 log('K·Rhino 3D — Rhinoceros-style NURBS/solid modeler (single-file web edition)');
 log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F1 for help, F11 for full screen.');
 let restored = false, restoredUi = false;
