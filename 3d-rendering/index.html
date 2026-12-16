@@ -1303,7 +1303,16 @@ function hud() {
   } else { $('st-samp').textContent = '미리보기'; HUD.textContent = `성능 모드 · ${W}×${H}px`; }
 }
 let RENDERING = false;
-let _lastT = 0, _slow = 0;
+let _lastT = 0, _skipPace = true;
+/* GPU pacing. A fast GPU gets several samples per screen refresh (before: always one, so an NVIDIA card idled most of
+   each frame); a slow GPU renders a sample in tiles so the window stays responsive. Driven by the real frame time. */
+const PACE = { spf: 1, fast: 0, slow: 0 };
+function pace(dt) {
+  if (!(dt > 0 && dt < 1000)) return;
+  if (dt < 24) { PACE.fast++; PACE.slow = Math.max(0, PACE.slow - 1); } else if (dt > 42) { PACE.slow++; PACE.fast = 0; } else PACE.fast = Math.max(0, PACE.fast - 1);
+  if (PACE.fast >= 20) { PACE.fast = 0; if (pt.tiles.x > 1) pt.tiles.subScalar(1); else if (PACE.spf < 16) PACE.spf++; }
+  else if (PACE.slow >= 6) { PACE.slow = 0; if (PACE.spf > 1) PACE.spf = Math.max(1, PACE.spf >> 1); else if (dt > 90 && pt.tiles.x < 4) pt.tiles.addScalar(1); }
+}
 function frame(now = performance.now()) {
   requestAnimationFrame(frame);
   processThumbs();
@@ -1317,7 +1326,8 @@ function frame(now = performance.now()) {
       if (converged && !dirty && !RT.needsDraw && !due) { hud(); return; }
       if (dirty && (RT.sceneDirty || RT.matDirty)) { const ts = atlasSize(1024); if (pt.textureSize.x !== ts) { pt.textureSize.set(ts, ts); RT.matDirty = true; } }
       /* adaptive tiles: a slow GPU renders the frame in pieces so the UI stays responsive and Windows does not reset the driver */
-      if (!converged && dt > 0 && dt < 2000) { if (dt > 90) _slow++; else if (dt < 28) _slow--; if (_slow > 15 && pt.tiles.x < 4) { pt.tiles.addScalar(1); _slow = 0; } else if (_slow < -90 && pt.tiles.x > 1) { pt.tiles.subScalar(1); _slow = 0; } }
+      if (!converged && !_skipPace) pace(dt); _skipPace = false;
+      if (RT.sceneDirty || RT.matDirty || RT.envDirty) _skipPace = true;
       if (RT.sceneDirty) { pt.setScene(scene, camera); RT.sceneDirty = RT.matDirty = RT.envDirty = RT.lightDirty = RT.camDirty = false; resetTimer(); }
       else {
         if (RT.matDirty) { pt.updateMaterials(); RT.matDirty = false; }
@@ -1327,9 +1337,10 @@ function frame(now = performance.now()) {
       }
       pt.pausePathTracing = converged;
       const showAI = aiOn() && AI.valid;
-      pt.renderToCanvas = !showAI || due;
-      pt.renderSample();
-      if (due) aiCapture();
+      /* several samples per frame on a fast GPU; only the last one is copied to the screen */
+      const n = converged || pt.samples < 2 || PD.btn >= 0 ? 1 : Math.min(PACE.spf, Math.max(1, Math.ceil(ST.light.maxSamples - pt.samples)));
+      for (let i = 0; i < n; i++) { pt.renderToCanvas = i === n - 1 && (!showAI || due); pt.renderSample(); }
+      if (due) { aiCapture(); _skipPace = true; }
       if (showAI) aiDraw();
     } catch (e) { console.error(e); toast('패스 트레이서 오류 — 성능 모드로 전환합니다: ' + e.message, 5000); ST.mode = 'raster'; syncToolbar(); }
   } else {
@@ -1409,9 +1420,9 @@ async function screenshot() {
 /* =========================================================
    PROJECT SAVE / AUTOSAVE (IndexedDB)
    ========================================================= */
-function projectSnapshot() {
-  return { app: 'K-Shot', version: 1, savedAt: Date.now(), model: ST.model ? { ...ST.model } : null,
-    parts: ST.parts.map(p => ({ id: p.id, srcId: p.srcId, c: p.c, name: p.name, group: p.group, closed: p.closed, matKey: p.matKey, visible: p.visible, xf: (p.mesh.updateMatrix(), p.mesh.matrix.toArray()), pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null })),
+function projectSnapshot(light) {
+  return { app: 'K-Shot', version: 1, savedAt: Date.now(), model: ST.model ? (light ? { ...ST.model, source: null } : { ...ST.model }) : null,
+    parts: ST.parts.map(p => ({ id: p.id, srcId: p.srcId, c: p.c, name: p.name, group: p.group, closed: p.closed, matKey: p.matKey, visible: p.visible, xf: (p.mesh.updateMatrix(), p.mesh.matrix.toArray()), geo: p.mesh.geometry.uuid, ...(light ? {} : { pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null }) })),
     mats: ST.mats, nextMat: ST.nextMat, nextPart: ST.nextPart, env: { ...ST.env, kind: ST.env.kind === 'user' ? 'studio' : ST.env.kind, id: ST.env.kind === 'user' ? 'startup' : ST.env.id, name: ST.env.kind === 'user' ? '스타트업 스튜디오' : ST.env.name }, light: ST.light, lights: ST.lights, nextLight: ST.nextLight, labels: ST.labels, nextLabel: ST.nextLabel,
     studios: ST.studios, nextStudio: ST.nextStudio, post: ST.post, guide: ST.guide, safe: ST.safe, cam: { ...ST.cam, view: camSnapshot() }, img: ST.img, up: ST.up, unit: ST.unit, quality: ST.quality, mode: ST.mode };
 }
@@ -1427,7 +1438,7 @@ async function restoreProject(s, opts = {}) {
   if (s.mode && (s.mode === 'raster' || pt)) ST.mode = s.mode;
   for (const q of s.parts || []) {
     const g = geoFromArrays(q.pos, q.nrm); if (q.uvOrig) g.setAttribute('uv', new THREE.BufferAttribute(q.uvOrig instanceof Float32Array ? q.uvOrig : new Float32Array(q.uvOrig), 2));
-    const geo = prepGeo(g, q.c || [0, 0, 0]); geo.computeBoundingSphere(); const p = { id: q.id, srcId: q.srcId ?? null, name: q.name, group: q.group, closed: q.closed, matKey: q.matKey, visible: q.visible !== false, uvSig: 'box', c: q.c || [0, 0, 0] };
+    const geo = prepGeo(g, q.c || [0, 0, 0]); geo.computeBoundingSphere(); if (q.geo) geo.uuid = q.geo;   /* keeps the autosave geometry record valid */ const p = { id: q.id, srcId: q.srcId ?? null, name: q.name, group: q.group, closed: q.closed, matKey: q.matKey, visible: q.visible !== false, uvSig: 'box', c: q.c || [0, 0, 0] };
     if (!ST.mats[p.matKey]) p.matKey = addMat(baseDef());
     p.mesh = new THREE.Mesh(geo, matFor(p.matKey)); p.mesh.userData.part = p; p.mesh.visible = p.visible; orient.add(p.mesh); ST.parts.push(p);
     if (q.xf) { p.mesh.matrix.fromArray(q.xf); p.mesh.matrix.decompose(p.mesh.position, p.mesh.quaternion, p.mesh.scale); }
@@ -1460,9 +1471,36 @@ const AS = { db: null, t: 0, ready: false };
 function idb() { if (AS.db) return Promise.resolve(AS.db); return new Promise((res, rej) => { try { const r = indexedDB.open('k-shot', 1); r.onupgradeneeded = () => r.result.createObjectStore('state'); r.onsuccess = () => res(AS.db = r.result); r.onerror = () => rej(r.error); } catch (e) { rej(e); } }); }
 function idbPut(k, v) { return idb().then(db => new Promise((res, rej) => { const tx = db.transaction('state', 'readwrite'); tx.objectStore('state').put(v, k); tx.oncomplete = res; tx.onerror = () => rej(tx.error); })); }
 function idbGet(k) { return idb().then(db => new Promise((res, rej) => { const q = db.transaction('state').objectStore('state').get(k); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); })); }
-function scheduleSave() { if (!AS.ready) return; clearTimeout(AS.t); AS.t = setTimeout(saveNow, 600); $('st-r').textContent = '저장 대기…'; }
-async function saveNow() { AS.t = 0; if (!AS.ready) return; try { await idbPut('autosave', projectSnapshot()); $('st-r').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch (e) { $('st-r').textContent = '자동 저장 실패'; } }
-window.addEventListener('pagehide', () => { if (AS.t) saveNow(); });
+/* Autosave stays cheap: the model geometry (and the K·Rhino/STEP source) is written once per model, in its own record;
+   every later edit only writes the small settings record (materials, camera, lights …), in idle time, never during a
+   drag or a final render. Before, every edit rewrote the whole model and froze the window on large models. */
+function scheduleSave() { if (!AS.ready) return; clearTimeout(AS.t); AS.t = setTimeout(idleSave, 900); $('st-r').textContent = '저장 대기…'; }
+function idleSave() { if (RENDERING || ST.dragging || PD.btn >= 0) { AS.t = setTimeout(idleSave, 1000); return; } if (window.requestIdleCallback) requestIdleCallback(() => saveNow(), { timeout: 2500 }); else saveNow(); }
+function geoSig() { return ST.parts.map(p => p.mesh.geometry.uuid).join('|'); }
+async function saveNow() {
+  clearTimeout(AS.t); AS.t = 0; if (!AS.ready || AS.saving) return; AS.saving = true;
+  try {
+    const sig = geoSig();
+    if (sig !== AS.geoSig) {
+      const src = ST.model && ST.model.source, source = src && src.text ? { kind: src.kind, blob: new Blob([src.text]) } : null;
+      await idbPut('autosave-geo', { sig, source, parts: ST.parts.map(p => ({ geo: p.mesh.geometry.uuid, pos: p.mesh.geometry.attributes.position.array, nrm: p.mesh.geometry.attributes.normal.array, uvOrig: p.mesh.geometry.userData.uvOrig || null })) });
+      AS.geoSig = sig;
+    }
+    await idbPut('autosave', { ...projectSnapshot(true), geoSig: sig });
+    $('st-r').textContent = '자동 저장 ' + new Date().toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  } catch (e) { $('st-r').textContent = '자동 저장 실패'; }
+  finally { AS.saving = false; }
+}
+async function loadAutosave() {
+  const s = await idbGet('autosave'); if (!s || !s.parts || !s.parts.length) return null;
+  if (s.parts[0].pos) return s;                       // older format: geometry inside the record
+  const g = await idbGet('autosave-geo'); if (!g || g.sig !== s.geoSig) return null;
+  const m = new Map(g.parts.map(q => [q.geo, q])); if (s.parts.some(q => !m.has(q.geo))) return null;
+  s.parts = s.parts.map(q => ({ ...q, ...m.get(q.geo) }));
+  if (s.model) s.model.source = g.source && g.source.blob ? { kind: g.source.kind, text: await g.source.blob.text() } : null;
+  return s;
+}
+window.addEventListener('pagehide', () => { if (AS.t) { clearTimeout(AS.t); AS.saving = false; saveNow(); } });
 
 /* =========================================================
    PRO FEATURES (KeyShot parity): labels, light manager, image styles, render passes, turntable/XR,
@@ -2740,12 +2778,12 @@ if (GPU.sw) setTimeout(() => showGPU(), 1200);
 else if (GPU.igpu) setTimeout(() => toast('내장 그래픽으로 실행 중입니다 — 하단의 GPU 표시를 누르면 외장 그래픽 카드로 바꾸는 방법이 나옵니다.', 7000), 1500);
 applyImage(); setFocal(ST.cam.focal); applyCamProps(); applyLightSettings(); layoutViewport();
 let restored = false;
-try { const snap = await idbGet('autosave'); if (snap && snap.parts && snap.parts.length) { await restoreProject(snap); restored = true; toast('이전 작업을 복원했습니다.'); } } catch (e) { console.warn('autosave restore', e); }
+try { const snap = await loadAutosave(); if (snap) { await restoreProject(snap); AS.geoSig = geoSig(); restored = true; toast('이전 작업을 복원했습니다.'); } } catch (e) { console.warn('autosave restore', e); }
 if (!restored) { await applyEnv(); placeAux(); fitCamera(true); $('welcome').style.display = 'flex'; }
 applyLightSettings(); applyCamProps();
 AS.ready = true; renderLib(); renderProj(); syncToolbar();
 if (!PT) toast('패스 트레이서를 불러오지 못해 미리보기(성능 모드)로 실행합니다.', 5000);
-window.KSHOT = { ST, scene, camera, renderer, presetDef, assignDef, blenderPayload, blPing, runBlender, applyEnv, threePointLights, buildLights, rebuildGround, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, aiDenoiseImage, AI, get pt() { return pt; } };
+window.KSHOT = { ST, scene, camera, renderer, markSceneT: () => markScene(), saveNow, scheduleSave, presetDef, assignDef, blenderPayload, blPing, runBlender, applyEnv, threePointLights, buildLights, rebuildGround, importK3D, demoModel, setModel, runRender, runQueue, runAnimation, captureStudio, applyStudio, addLabelAt, pick, refreshMat, updatePostFX, scheduleSave, aiDenoiseImage, AI, get pt() { return pt; }, PACE, loadAutosave };
 frame();
 if (new URLSearchParams(location.search).get('from') === 'rhino') { history.replaceState(null, '', location.pathname); importFromRhino(); }
 </script>
