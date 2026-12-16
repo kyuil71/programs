@@ -631,13 +631,102 @@ function occCurvePts(o) { return (o.cp || []).map(A2V); }
 function occCurveSnaps(o) { const s = { End: [], Mid: [], Cen: [], Quad: [] }; if (o.osn) for (const k in o.osn) s[k] = o.osn[k].map(A2V); if (o.closed) s.End = s.End.filter((p, i, a) => a.findIndex(q => q.distanceTo(p) < 1e-6) === i); return s; }
 function xformOcc(o, m) {
   const e = m.elements, sx = V(e[0], e[1], e[2]).length(), sy = V(e[4], e[5], e[6]).length(), sz = V(e[8], e[9], e[10]).length();
-  if (Math.abs(sx - sy) > 1e-7 * sx || Math.abs(sx - sz) > 1e-7 * sx) throw new Error('NONUNIFORM');
+  const shear = Math.abs(V(e[0], e[1], e[2]).dot(V(e[4], e[5], e[6]))) + Math.abs(V(e[0], e[1], e[2]).dot(V(e[8], e[9], e[10]))) + Math.abs(V(e[4], e[5], e[6]).dot(V(e[8], e[9], e[10])));
+  if (Math.abs(sx - sy) > 1e-7 * sx || Math.abs(sx - sz) > 1e-7 * sx || shear > 1e-7 * sx * sx) return occAffine(o, m);   // stretch / non-uniform scale
   const t = new OC.gp_Trsf(); const s = sx, det = m.determinant() < 0;
   // gp_Trsf.SetValues expects an orthogonal (possibly mirrored) matrix times a uniform scale
   t.SetValues(e[0], e[4], e[8], e[12], e[1], e[5], e[9], e[13], e[2], e[6], e[10], e[14]); void s; void det;
   const sh = new OC.BRepBuilderAPI_Transform(shapeOf(o), t, true, false).Shape();
   if (o.type === 'curve') return mkOccCurve(sh, { name: o.name, layer: o.layer, color: o.color });
   const { b, ...rest } = o; void b; return mkBrep(sh, { ...rest });
+}
+/* ---------- non-uniform (affine) transform of B-rep geometry: Stretch, 1-D/2-D scale ----------
+   The kernel build has no GTransform, so the shape is rebuilt face by face: every edge is mapped exactly where the
+   geometry allows it (lines; circles/ellipses as rational arcs, which affine maps keep exact) and otherwise re-fitted
+   from dense samples; planar faces are rebuilt from their mapped wires (exact); curved faces get a B-spline surface
+   fitted to the mapped surface and are trimmed by the mapped edges; the faces are sewn back into a shell/solid. */
+function occAffine(o, M) {
+  const lin = new THREE.Matrix3().setFromMatrix4(M), mp = v => v.clone().applyMatrix4(M), sh = shapeOf(o);
+  const Z = shapeSize(sh).size || 1, done = [];   // [original edge, mapped edge]
+  const mapEdge = E => {
+    for (const [a, b] of done) if (a.IsSame(E)) return b;
+    const ad = new OC.BRepAdaptor_Curve(E), f = ad.FirstParameter(), l = ad.LastParameter(), ty = String(ad.GetType()); let ne;
+    if (ty.includes('Line')) ne = new OC.BRepBuilderAPI_MakeEdge(gP(mp(p2V(ad.Value(f)))), gP(mp(p2V(ad.Value(l))))).Edge();
+    else if (ty.includes('Circle') || ty.includes('Ellipse')) {
+      const g = ty.includes('Circle') ? ad.Circle() : ad.Ellipse(), pos = g.Position(), C = p2V(g.Location());
+      const dx = pos.XDirection(), dy = pos.YDirection(), X = V(dx.X(), dx.Y(), dx.Z()), Y = V(dy.X(), dy.Y(), dy.Z());
+      const ra = ty.includes('Circle') ? g.Radius() : g.MajorRadius(), rb = ty.includes('Circle') ? g.Radius() : g.MinorRadius();
+      const arc = arcNurbs(mp(C), X.multiplyScalar(ra).applyMatrix3(lin), Y.multiplyScalar(rb).applyMatrix3(lin), f, l); arc.closed = false; ne = nurbsEdge(arc);   // clamped (not periodic) even for a full turn
+    } else {
+      const N = 64, Q = []; for (let i = 0; i <= N; i++) Q.push(mp(p2V(ad.Value(f + (l - f) * i / N))));
+      ne = nurbsEdge(interpCurve(Q, false));
+    }
+    done.push([E, ne]); return ne;
+  };
+  const wireOf = W => { const es = explore(W, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(e => !OC.BRep_Tool.Degenerated(e)).map(mapEdge);
+    try { return wireFromEdges(es); } catch (e) { const ch = edgeChains(es); return wireFromEdges(ch[0].map(c => c.e)); } };
+  if (o.type === 'curve') {
+    const es = explore(sh, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).map(mapEdge);
+    return mkOccCurve(es.length === 1 ? es[0] : wireFromEdges(es), { name: o.name, layer: o.layer, color: o.color });
+  }
+  const faces = [];
+  for (const F of faceList(o)) {
+    const ad = new OC.BRepAdaptor_Surface(F, true), ty = String(ad.GetType()), outer = OC.BRepTools.OuterWire(F);
+    const inner = explore(F, 'TopAbs_WIRE').map(w => OC.TopoDS.Wire(w)).filter(w => !w.IsSame(outer));
+    let nf;
+    if (ty.includes('Plane')) {
+      const mk = new OC.BRepBuilderAPI_MakeFace(wireOf(outer), true); nf = mk.Face();
+      for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(nf); mk2.Add(wireOf(w)); nf = mk2.Face(); }
+      const fx = new OC.ShapeFix_Face(nf); fx.Perform(); nf = fx.Face();
+    } else {
+      const u0 = ad.FirstUParameter(), u1 = ad.LastUParameter(), v0 = ad.FirstVParameter(), v1 = ad.LastVParameter();
+      // cylinders and cones stay exact: an affine map turns their circles into ellipses (exact rational arcs), so the
+      // face is an extrusion of a mapped arc (cylinder) or a ruled surface between two mapped arcs (cone)
+      let exact = null;
+      if (ty.includes('Cylinder') || ty.includes('Cone')) { try {
+        const arcAt = v => {   // the iso-circle at v, from the surface itself: P(u) = c + cos(u)·X + sin(u)·Y
+          const P0 = p2V(ad.Value(0, v)), Pp = p2V(ad.Value(Math.PI, v)), Ph = p2V(ad.Value(Math.PI / 2, v)), c = P0.clone().add(Pp).multiplyScalar(.5);
+          const X = P0.clone().sub(c), Y = Ph.clone().sub(c);
+          if (X.length() < Z * 1e-9) return { c, apex: true };
+          const arc = arcNurbs(mp(c), X.applyMatrix3(lin), Y.applyMatrix3(lin), u0, u1); arc.closed = false; return { e: nurbsEdge(arc), c }; };
+        const A = arcAt(v0);
+        if (A.apex && ty.includes('Cylinder')) throw new Error('bad'); if (ty.includes('Cylinder')) { const B = arcAt(v1); exact = new OC.BRepPrimAPI_MakePrism(A.e, gV(mp(B.c).sub(mp(A.c))), false, true).Shape(); }
+        else { const B = arcAt(v1); const ts = new OC.BRepOffsetAPI_ThruSections(false, true, 1e-6); const add = X => X.apex ? ts.AddVertex(new OC.BRepBuilderAPI_MakeVertex(gP(mp(X.c))).Vertex()) : ts.AddWire(wireFromEdges([X.e])); add(A); add(B); ts.CheckCompatibility(false); ts.Build(oP()); exact = ts.Shape(); }   // apex = a vertex section
+        exact = OC.TopoDS.Face(explore(exact, 'TopAbs_FACE')[0]);
+        const chk = p2V(ad.Value((u0 + u1) / 2, (v0 + v1) / 2)), want = mp(chk), ex = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(want)).Vertex(), exact);   // sanity: the mapped mid point lies on it
+        if (!ex.NbSolution() || ex.Value() > Z * 1e-6) exact = null;
+      } catch (e) { console.warn("exact affine face", e); exact = null; } }
+      const nu = 33, nv = 33, arr = new OC.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
+      for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) arr.SetValue(i + 1, k + 1, gP(mp(p2V(ad.Value(u0 + (u1 - u0) * i / (nu - 1), v0 + (v1 - v0) * k / (nv - 1))))));
+      const srf = exact ? OC.BRep_Tool.Surface(exact) : new OC.GeomAPI_PointsToBSplineSurface(arr, 3, 3, OC.GeomAbs_Shape.GeomAbs_C2, Z * 1e-6).Surface();
+      // a face that covers its whole parameter box keeps the fitted surface's own boundary; a trimmed face gets the mapped trims
+      const gp = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(F, gp, false, false); const aF = gp.Mass();
+      const box = new OC.BRepBuilderAPI_MakeFace(OC.BRep_Tool.Surface(F), u0, u1, v0, v1, 1e-7).Face(); const gb = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(box, gb, false, false);
+      const degen = explore(F, 'TopAbs_EDGE').some(e => OC.BRep_Tool.Degenerated(OC.TopoDS.Edge(e)));
+      let trimmed = null;
+      if (!degen) { try {   // trim by the exactly mapped edges so neighbouring faces share them (watertight sewing)
+        const mk = new OC.BRepBuilderAPI_MakeFace(srf, wireOf(outer), true); let t = mk.Face();
+        for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(t); mk2.Add(wireOf(w)); t = mk2.Face(); }
+        const fx = new OC.ShapeFix_Face(t); fx.SetPrecision(Z * 1e-6); fx.Perform(); t = fx.Face();
+        const gt = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(t, gt, false, false); if (gt.Mass() > 1e-9) trimmed = t;
+      } catch (e) { } }
+      if (exact && !inner.length && Math.abs(gb.Mass() - aF) < 1e-4 * Math.max(aF, 1e-9)) nf = exact;   // untrimmed cylinder/cone: the exact face itself
+      else if (trimmed) nf = trimmed;
+      else if (Math.abs(gb.Mass() - aF) < 1e-4 * Math.max(aF, 1e-9) && !inner.length) nf = new OC.BRepBuilderAPI_MakeFace(srf, 1e-7).Face();
+      else {
+        const mk = new OC.BRepBuilderAPI_MakeFace(srf, wireOf(outer), true); nf = mk.Face();
+        for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(nf); mk2.Add(wireOf(w)); nf = mk2.Face(); }
+        const fx = new OC.ShapeFix_Face(nf); fx.SetPrecision(Z * 1e-6); fx.Perform(); nf = fx.Face();
+      }
+    }
+    if (String(F.Orientation()).includes('REVERSED')) nf = OC.TopoDS.Face(nf.Reversed());
+    faces.push(nf);
+  }
+  let res; { const sw = new OC.BRepBuilderAPI_Sewing(Z * 1e-4, true, true, true, false); faces.forEach(f => sw.Add(f)); sw.Perform(oP()); res = sw.SewedShape();   // always sew (also a single face: closes its seam)
+    if (o.solid && typeStr(res) === 'FACE') { try { const tb = new OC.TopoDS_Builder(), shl = new OC.TopoDS_Shell(); tb.MakeShell(shl); tb.Add(shl, res); res = shl; } catch (e) { } }   // one closed face (sphere): wrap it in a shell
+    const shells = explore(res, 'TopAbs_SHELL'); if (o.solid && shells.length === 1) { /* a sphere-like face has degenerate pole edges: its shell is closed though IsClosed may say no */ try { const so = new OC.BRepBuilderAPI_MakeSolid(OC.TopoDS.Shell(shells[0])).Solid(); OC.BRepLib.OrientClosedSolid(so); res = so; } catch (e) { } } }
+  if (o.solid && typeStr(res) !== 'SOLID') { const t = occMakeSolid([mkBrep(res)]); if (!t.open) res = shapeOf(t.brep); }
+  const { b, solid, nf, ...rest } = o; void b; void solid; void nf; return mkBrep(res, { ...rest });
 }
 /* ---------- tessellation for display ---------- */
 function shapeSize(sh) { const box = new OC.Bnd_Box(); OC.BRepBndLib.Add(sh, box, false); if (box.IsVoid && box.IsVoid()) return { min: V(), max: V(), size: 1 }; const a = p2V(box.CornerMin()), b = p2V(box.CornerMax()); return { min: a, max: b, size: a.distanceTo(b) || 1 }; }
@@ -1619,7 +1708,26 @@ function updateSil(ud, v) {
    RENDER LOOP
    ========================================================= */
 let dirty = true;
-const redraw = () => { dirty = true; };
+// redraw(): the model may have changed — every viewport draws the model again.
+// redrawLight(): only the cursor / rubber band / preview / a camera changed — a viewport whose camera did not move
+// reuses its last picture of the model (kept in a render target) and only the overlay is drawn on top.
+// Before this, every mouse move during a command and every orbit of one view redrew the whole model in all four
+// viewports, so the program got slower and slower as the model grew.
+let sceneRev = 1;
+const redraw = () => { dirty = true; sceneRev++; };
+const redrawLight = () => { dirty = true; };
+const VCACHE = new Map(), blitScene = new THREE.Scene(), blitCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const blitMat = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: false });
+const blitHdr = new THREE.MeshBasicMaterial({ depthTest: false, depthWrite: false, toneMapped: true });
+// background for the HDR picture: the colour that Neutral tone mapping turns back into the plain background colour,
+// so a cached Rendered view looks exactly like one drawn straight to the screen (whose clear colour is not tone-mapped)
+function preToneBg(col) {
+  const c = new THREE.Color(col), m = Math.min(c.r, c.g, c.b);   // linear working colour
+  const off = m >= 0.04 ? 0.04 : Math.sqrt(Math.max(m, 0) / 6.25) - m;
+  return new THREE.Color(c.r + off, c.g + off, c.b + off);
+}
+const blitQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), blitMat); blitQuad.frustumCulled = false; blitScene.add(blitQuad);
+function viewSig(v, c, r) { const a = c.matrixWorld.elements, b = c.projectionMatrix.elements; let s = `${r.w}x${r.h}|${v.mode}|${S.theme}|${[...S.sel].join(',')}|${[...S.hl].join(',')}|${S.objs.length}|${objRoot.children.length}|`; for (let i = 0; i < 16; i++) s += a[i].toFixed(7) + ',' + b[i].toFixed(7) + ','; return s; }
 const shadowBox = new THREE.Box3();
 function fitShadow() {
   const b = shadowBox, c = b.getCenter(V()), r = Math.max(1, b.getBoundingSphere(new THREE.Sphere()).radius) * 1.6;
@@ -1634,16 +1742,40 @@ function renderAll() {
   for (const v of views) {
     if (!v.visible) continue; const r = v.rect; updateCam(v); const c = cam(v);
     renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h); renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
-    renderer.setClearColor(bgColor(v)); renderer.clear(true, true, true);
-    applyMode(v);
-    for (const k in grids) grids[k].visible = S.grid.show && k === gridKey(v);
-    head.position.copy(c.position).add(c.up.clone().multiplyScalar(v.type === 'persp' ? v.dist * .3 : 1000)); head.target.position.copy(v.target);
     const rend = v.mode === 'rendered';
-    renderer.toneMapping = rend ? THREE.NeutralToneMapping : THREE.NoToneMapping;
-    scene.background = rend && RS.bg === 'env' ? scene.environment : null; scene.backgroundBlurriness = .35;
-    key.visible = ground.visible = rend && RS.shadow && !shadowBox.isEmpty(); if (key.visible) fitShadow();
-    renderer.render(scene, c); scene.background = null;
-    renderer.toneMapping = THREE.NoToneMapping;
+    const prepare = () => {   // per-view scene state
+      applyMode(v); for (const k in grids) grids[k].visible = S.grid.show && k === gridKey(v);
+      head.position.copy(c.position).add(c.up.clone().multiplyScalar(v.type === 'persp' ? v.dist * .3 : 1000)); head.target.position.copy(v.target);
+      scene.background = rend && RS.bg === 'env' ? scene.environment : null; scene.backgroundBlurriness = .35;
+      key.visible = ground.visible = rend && RS.shadow && !shadowBox.isEmpty(); if (key.visible) fitShadow();
+    };
+    if (!window.__noViewCache && !GUM.drag) {
+      // Rendered: HDR picture on a transparent background, tone-mapped when it is put on screen over the plain
+      // background colour (exactly what the direct path shows). Other modes: an sRGB picture, copied as is.
+      const pr = renderer.getPixelRatio(), W = Math.max(1, Math.round(r.w * pr)), Hh = Math.max(1, Math.round(r.h * pr));
+      const sig = viewSig(v, c, r) + (rend ? `|${RS.bg}|${RS.shadow}|${scene.environment ? scene.environment.uuid : ''}` : '');
+      let e = VCACHE.get(v);
+      if (!e || e.W !== W || e.H !== Hh || e.hdr !== rend) {
+        if (e) e.rt.dispose();
+        e = { rt: rend ? new THREE.WebGLRenderTarget(W, Hh, { samples: 4, type: THREE.HalfFloatType }) : new THREE.WebGLRenderTarget(W, Hh, { samples: 4, colorSpace: THREE.SRGBColorSpace }), W, H: Hh, hdr: rend, rev: -1, sig: '' };
+        VCACHE.set(v, e);
+      }
+      if (e.rev !== sceneRev || e.sig !== sig) {
+        prepare(); renderer.setRenderTarget(e.rt);
+        renderer.setClearColor(rend ? preToneBg(bgColor(v)) : bgColor(v), 1);
+        renderer.clear(true, true, true); renderer.toneMapping = THREE.NoToneMapping;
+        renderer.render(scene, c); scene.background = null; renderer.setRenderTarget(null); renderer.setClearAlpha(1); e.rev = sceneRev; e.sig = sig;
+      }
+      renderer.setViewport(r.x, H - r.y - r.h, r.w, r.h); renderer.setScissor(r.x, H - r.y - r.h, r.w, r.h);
+      const bm = rend ? blitHdr : blitMat; bm.map = e.rt.texture; blitQuad.material = bm;
+      if (rend) renderer.toneMapping = THREE.NeutralToneMapping;
+      renderer.render(blitScene, blitCam); renderer.toneMapping = THREE.NoToneMapping;
+    } else {
+      renderer.setClearColor(bgColor(v)); renderer.clear(true, true, true); prepare();
+      renderer.toneMapping = rend ? THREE.NeutralToneMapping : THREE.NoToneMapping;
+      renderer.render(scene, c); scene.background = null;
+      renderer.toneMapping = THREE.NoToneMapping;
+    }
     renderer.clearDepth(); scaleGum(v); renderer.render(ovScene, c);
     if (S.grid.icon) {
       renderer.setViewport(r.x + 2, H - r.y - r.h + 2, 62, 62); renderer.setScissor(r.x + 2, H - r.y - r.h + 2, 62, 62); renderer.clearDepth();
@@ -1697,7 +1829,7 @@ function gumHitTest(v, x, y) {
   const pri = { scale: 0, rotate: 1, move: 2 }; hits.sort((a, b) => (a.distance - b.distance) || pri[a.object.userData.kind] - pri[b.object.userData.kind]);
   return GUM.handles.find(h => h.hit === hits[0].object);
 }
-function setGumHover(h) { if (GUM.hover === h) return; GUM.hover = h; for (const x of GUM.handles) x.mat.color.set(x === h ? 0xffe000 : x.col); redraw(); }
+function setGumHover(h) { if (GUM.hover === h) return; GUM.hover = h; for (const x of GUM.handles) x.mat.color.set(x === h ? 0xffe000 : x.col); redrawLight(); }
 const AXES = [V(1, 0, 0), V(0, 1, 0), V(0, 0, 1)];
 function closestOnAxis(ray, o, d) {
   const w0 = o.clone().sub(ray.origin), b = d.dot(ray.direction), den = 1 - b * b; if (Math.abs(den) < 1e-5) return null;
@@ -2097,7 +2229,7 @@ function removeIds(ids) { const s = new Set(ids); S.objs = S.objs.filter(o => !s
 function snapshot() { return { objs: S.objs.slice(), layers: JSON.parse(JSON.stringify(S.layers)), cur: S.cur }; }
 function checkpoint() { S.undo.push(snapshot()); if (S.undo.length > 100) S.undo.shift(); S.redo = []; }
 function restore(st) { S.objs = st.objs.slice(); S.layers = st.layers; S.cur = Math.min(st.cur, S.layers.length - 1); refreshMats(); sync(); updateUI(); }
-function commitAdd(objs, msg) { checkpoint(); const ids = []; for (const o of [].concat(objs)) if (o) ids.push(addObj(o).id); S.lastCreated = ids; sync(); updateUI(); if (msg) log(msg); return ids; }
+function commitAdd(objs, msg) { if (S.cmd && S.abort) throw CANCEL; checkpoint(); const ids = []; for (const o of [].concat(objs)) if (o) ids.push(addObj(o).id); S.lastCreated = ids; sync(); updateUI(); if (msg) log(msg); return ids; }
 let _as = 0;
 let _docDirty = false; function autosave() { _docDirty = true; if (typeof scheduleSave === 'function') scheduleSave(); }
 // Same JSON as JSON.stringify of the whole document, but large arrays (mesh vertices, normals, control nets…) are
@@ -2236,11 +2368,17 @@ function submitCmdLine() {
 const CMD = {}, ALIAS = {};
 function def(name, ic, ko, fn, o = {}) { CMD[name] = { name, ic, ko, fn, ...o }; (o.alias || []).forEach(a => ALIAS[a.toLowerCase()] = name); }
 function resolveCmd(t) { t = t.replace(/^[_!-]+/, '').toLowerCase(); for (const n in CMD) if (n.toLowerCase() === t) return n; return ALIAS[t] || null; }
+// Enter / Space / right-click on an empty command line repeats the last *modeling* command (Rhino's "don't repeat" list:
+// undo/redo, delete, hide/show, lock, points on/off, view and selection commands are skipped; transparent commands never count)
+const NO_REPEAT = new Set(['Delete', 'Redo', 'Undo', 'Hide', 'Show', 'Lock', 'Unlock', 'PointsOn', 'PointsOff', 'What', 'ViewCaptureToFile', 'DisplayPanel', 'Help']);
+let escClear = 0, imeComposing = false;
+const escPending = () => escClear && performance.now() - escClear < 600;
 async function runCommand(name, arg) {
   const c = CMD[name]; if (!c) return log(`Unknown command: ${name}`);
   if (c.t) { try { const r = c.fn(arg); if (r && r.catch) r.catch(e => { if (e !== CANCEL) { if (!e.user) console.error(e); log((e.user ? 'ⓘ ' : 'Error: ') + (e.message || e)); } }); } catch (e) { if (!e.user) console.error(e); log((e.user ? 'ⓘ ' : 'Error: ') + (e.message || e)); } return; }
   if (S.cmd) { S.pendingCmd = [name, arg]; S.abort = true; TYPEAHEAD.length = 0; if (S.req) cancelReq(); return; }   // a new command replaces the running one
-  S.cmd = name; if (!name.startsWith('_')) { S.lastCmd = name; log(`Command: ${name}`); showHelp(name); }
+  S.cmd = name; if (!name.startsWith('_')) { if (!NO_REPEAT.has(name)) S.lastCmd = S.repeatAs || name; log(`Command: ${name}`); showHelp(name); }
+  S.repeatAs = null;
   updateGumball(); updateUI();
   try { await c.fn(arg); }
   catch (e) { if (e === CANCEL) log('Command canceled.'); else if (e.user) log('ⓘ ' + e.message); else { console.error(e); log('Error: ' + (e.message || e)); } }
@@ -2261,7 +2399,7 @@ function drawPreview(polys, extra) {
   clearPreview(); const col = T().fb;
   if (polys && polys.length) { const ls = new THREE.LineSegments(lineGeomFromPolys(polys.filter(l => l && l.length > 1)), new THREE.LineBasicMaterial({ color: col, depthTest: false })); ls.renderOrder = 5; previewG.add(ls); }
   if (extra) previewG.add(extra);
-  redraw();
+  redrawLight();
 }
 function wiresOf(objs) { const w = []; for (const o of objs) w.push(...objWires(o)); return w; }
 function xformPreview(objs, M) { const g = new THREE.LineSegments(lineGeomFromPolys(wiresOf(objs)), new THREE.LineBasicMaterial({ color: T().fb, depthTest: false })); g.matrixAutoUpdate = false; g.matrix.copy(M); g.renderOrder = 6; return g; }
@@ -2301,7 +2439,7 @@ function navDrag(v, dx, dy, how) {
   if (how === 'rotate' && v.type === 'persp') { v.theta -= dx * .008; v.phi = clamp(v.phi - dy * .008, .01, Math.PI - .01); }
   else if (how === 'zoom') zoomView(v, Math.exp(dy * .01));
   else { updateCam(v); const c = cam(v), w = wpp(v, v.target), right = V().setFromMatrixColumn(c.matrixWorld, 0), up = V().setFromMatrixColumn(c.matrixWorld, 1); v.target.addScaledVector(right, -dx * w).addScaledVector(up, dy * w); }
-  redraw();
+  redrawLight();
 }
 function zoomView(v, f, x, y) {
   if (v.type === 'persp') { v.dist = clamp(v.dist * f, .05, 1e6); }
@@ -2309,7 +2447,7 @@ function zoomView(v, f, x, y) {
     if (x != null) { updateCam(v); const c = cam(v), w = wpp(v), right = V().setFromMatrixColumn(c.matrixWorld, 0), up = V().setFromMatrixColumn(c.matrixWorld, 1); const dx = (x - v.rect.x - v.rect.w / 2) * w, dy = -(y - v.rect.y - v.rect.h / 2) * w; v.target.addScaledVector(right, dx * (1 - f)).addScaledVector(up, dy * (1 - f)); }
     v.halfH = clamp(v.halfH * f, .01, 1e6);
   }
-  redraw();
+  redrawLight();
 }
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('wheel', e => { e.preventDefault(); const { x, y } = localXY(e), v = viewAt(x, y); if (!v) return; zoomView(v, Math.exp(e.deltaY * .0012), x, y); hoverUpdate(); }, { passive: false });
@@ -2388,6 +2526,7 @@ function subPick(v, x, y) {
 function rightClick() { if (S.req) handleText(''); else if (S.lastCmd) runCommand(S.lastCmd); }
 function escape() {
   TYPEAHEAD.length = 0; S.pendingCmd = null; hideTip();
+  if (cmdInput.value) { cmdInput.value = ''; updateAC(); } escClear = imeComposing ? performance.now() : 0; imeComposing = false;   // Esc always resets the command line (a Korean syllable still being composed is cleared when the IME commits it)
   if (S.cmd && !GUM.drag) { S.abort = true; if (S.req) cancelReq(); else log('Canceling…'); return; }
   if (GUM.drag) { const dr = GUM.drag; dr.moved = false; dr.M = null; for (const id of dr.ids) { const g = VIS.get(id); if (g) { g.matrixAutoUpdate = true; } } GUM.drag = null; ptr.down = false; ptr.mode = null; hideTip(); updateGumball(); return; }
   if (S.req) { cancelReq(); return; }
@@ -2459,8 +2598,8 @@ def('Circle', 'circle', '원을 그립니다. 중심+반지름(기본), 2Point(�
   const c = await getPoint('Third point on circle', { base: b, preview: p => { const k = circleFrom3(a, b, p); return k ? [arcPts(k.c, k.P.u, k.P.v, k.r, 0, Math.PI * 2, 96)] : [[a, b, p]]; } });
   const k = circleFrom3(a, b, c); if (!k) return log('Points are collinear — no circle.'); commitAdd(mkCircle(k.c, k.P, k.r));
 }, { alias: ['ci'] });
-def('Circle2Pt', 'circle2', '지름의 양 끝 두 점으로 원을 그립니다.', () => { circleNext = '2Point'; runCommand('Circle'); }, { t: 1 });
-def('Circle3Pt', 'circle3', '원 위의 세 점을 지나는 원을 그립니다.', () => { circleNext = '3Point'; runCommand('Circle'); }, { t: 1 });
+def('Circle2Pt', 'circle2', '지름의 양 끝 두 점으로 원을 그립니다.', () => { circleNext = '2Point'; S.repeatAs = 'Circle2Pt'; runCommand('Circle'); }, { t: 1 });
+def('Circle3Pt', 'circle3', '원 위의 세 점을 지나는 원을 그립니다.', () => { circleNext = '3Point'; S.repeatAs = 'Circle3Pt'; runCommand('Circle'); }, { t: 1 });
 let arcMode = 'Center', arcNext = null;
 def('Arc', 'arc', '원호를 그립니다. 중심·시작·끝각(기본) 또는 StartPoint(시작점·끝점·호 위의 점 — 3점 원호).', async () => {
   arcMode = arcNext || 'Center'; arcNext = null;
@@ -2482,7 +2621,7 @@ def('Arc', 'arc', '원호를 그립니다. 중심·시작·끝각(기본) 또는
   const A = typeof e === 'number' ? e * DEG : sweep(e);
   commitAdd(arcNurbs(c, u.clone().multiplyScalar(r), w.clone().multiplyScalar(r), 0, A, { snaps: { Cen: [V2A(c)] }, sub: 'Arc' }));
 });
-def('Arc3Pt', 'arc3', '시작점·끝점·호 위의 한 점으로 원호를 그립니다.', () => { arcNext = 'StartPoint'; runCommand('Arc'); }, { t: 1 });
+def('Arc3Pt', 'arc3', '시작점·끝점·호 위의 한 점으로 원호를 그립니다.', () => { arcNext = 'StartPoint'; S.repeatAs = 'Arc3Pt'; runCommand('Arc'); }, { t: 1 });
 def('Ellipse', 'ellipse', '중심, 첫 번째 축 끝, 두 번째 축 길이로 타원을 그립니다.', async () => {
   const P = P_(), c = await getPoint('Ellipse center'), a = await getPoint('End of first axis', { base: c });
   const av = a.clone().sub(c); av.addScaledVector(P.n, -av.dot(P.n)); const ra = av.length(); if (ra < 1e-9) return; const u = av.normalize(), w = P.n.clone().cross(u);
@@ -2625,6 +2764,28 @@ def('Scale', 'scale', '기준점과 배율(또는 두 기준점)로 객체를 �
   if (typeof r1 === 'number') s = r1; else { const d1 = c.distanceTo(r1); if (d1 < 1e-9) return; const r2 = await getPoint('Second reference point', xopt(objs, { base: c, numberResolves: true, xform: p => M(c.distanceTo(p) / d1), tip: p => '×' + fmt(c.distanceTo(p) / d1) })); s = typeof r2 === 'number' ? r2 / d1 : c.distanceTo(r2) / d1; }
   if (Math.abs(s) > 1e-9) applyXform(objs.map(o => o.id), M(s));
 }, { alias: ['sc'] });
+// Stretch (Rhino): scale the selection along one axis only. Start of the axis stays fixed; the factor is the new
+// length / old length of the axis (type a factor, pick a point, or Length=… for an absolute length). Works on solids,
+// polysurfaces, surfaces, curves, meshes and SubD; NURBS geometry is rebuilt (circles become exact ellipses).
+let stretchCopy = false;
+def('Stretch', 'stretch', '축의 시작점을 고정하고 한 방향(축 방향)으로만 늘이거나 줄입니다. 배율·점·길이로 지정합니다.', async () => {
+  const objs = await getObjects('Select objects to stretch');
+  const s = await getPoint('Start of stretch axis', xopt(objs));
+  const e = await getPoint('End of stretch axis', xopt(objs, { base: s })); const L = s.distanceTo(e); if (L < 1e-9) throw Object.assign(new Error('The stretch axis has no length.'), { user: true });
+  const u = e.clone().sub(s).normalize();
+  const M = k => { const a = new THREE.Matrix4().set(1 + (k - 1) * u.x * u.x, (k - 1) * u.x * u.y, (k - 1) * u.x * u.z, 0, (k - 1) * u.y * u.x, 1 + (k - 1) * u.y * u.y, (k - 1) * u.y * u.z, 0, (k - 1) * u.z * u.x, (k - 1) * u.z * u.y, 1 + (k - 1) * u.z * u.z, 0, 0, 0, 0, 1); return aroundM(s, a); };
+  const kOf = p => p.clone().sub(s).dot(u) / L;
+  let k;
+  for (;;) {
+    const r = await getPoint('Stretch factor or point to stretch to', xopt(objs, { base: s, numberResolves: true, options: [`Copy=${stretchCopy ? 'Yes' : 'No'}`, 'Length'], xform: p => { const q = kOf(p); return Math.abs(q) > 1e-6 ? M(q) : null; }, tip: p => '×' + fmt(kOf(p), 3) + '   L ' + fmt(kOf(p) * L, 3) }));
+    if (r && r.option) { if (/^copy/i.test(r.option)) { stretchCopy = !stretchCopy; continue; } const nl = await getNumber('New length of the stretch axis', +fmt(L, 3)); k = nl / L; break; }
+    k = typeof r === 'number' ? r : kOf(r); break;
+  }
+  if (!(Math.abs(k) > 1e-6)) throw Object.assign(new Error('Stretch factor must not be 0.'), { user: true });
+  if (k < 0) throw Object.assign(new Error('Pick the new end on the same side as the axis end (a negative factor would mirror the objects).'), { user: true });
+  const ids = applyXform(objs.map(o => o.id), M(k), stretchCopy);
+  if (ids.length) log(`Stretched ${ids.length} object(s) ×${fmt(k, 4)} along the axis (length ${fmt(L, 3)} → ${fmt(L * k, 3)}).`);
+}, { alias: ['str', 'stretch1d'] });
 let mirrorCopy = true;
 def('Mirror', 'mirror', '두 점이 정의하는 대칭면을 기준으로 객체를 대칭 복사합니다.', async () => {
   const objs = await getObjects('Select objects to mirror'); const P = P_(); let a;
@@ -2864,7 +3025,7 @@ async function getSub(type, prompt, filter, o = {}) {
   } finally { if (!o.keep && !(ret && ret.option)) { SUB.edges = []; SUB.faces = []; rebuildCV(); } }
 }
 function groupById(list) { const m = new Map(); for (const e of list) { if (!m.has(e.id)) m.set(e.id, []); m.get(e.id).push(e.i); } return m; }
-function replaceMany(pairs, adds = []) { checkpoint(); for (const [o, n] of pairs) { n.layer = o.layer; replaceObj(o, keepProps(o, n)); } for (const [n, l] of adds) addObj(n, l); sync(); updateUI(); }
+function replaceMany(pairs, adds = []) { if (S.cmd && S.abort) throw CANCEL; checkpoint(); for (const [o, n] of pairs) { n.layer = o.layer; replaceObj(o, keepProps(o, n)); } for (const [n, l] of adds) addObj(n, l); sync(); updateUI(); }
 
 // ---- surfaces from curves (kernel)
 def('ExtrudeCrv', 'extrude', '커브를 작업평면 수직(평면 커브는 커브 법선) 방향으로 돌출합니다. Solid=Yes면 평면 닫힌 커브에 캡을 씌워 솔리드로 만듭니다.', async () => {
@@ -3299,7 +3460,7 @@ def('FilletCrv', 'filletcrv', '두 직선/폴리라인의 모서리를 반지름
   checkpoint(); replaceObj(a.o, n1); replaceObj(b.o, n2);
   if (fcJoin) { let A1 = n1.pts.map(A2V), B1 = n2.pts.map(A2V); if (A1[0].distanceTo(F.T1) < 1e-7) A1.reverse(); if (B1[B1.length - 1].distanceTo(F.T2) < 1e-7) B1.reverse(); const segs = []; for (let i = 0; i < A1.length - 1; i++) segs.push({ t: 'L', a: V2A(A1[i]), b: V2A(A1[i + 1]) }); segs.push({ t: 'A', arc: F.arc }); for (let i = 0; i < B1.length - 1; i++) segs.push({ t: 'L', a: V2A(B1[i]), b: V2A(B1[i + 1]) }); removeIds([a.o.id, b.o.id]); addObj(segsCurve(segs.filter(x => x.t === 'A' || A2V(x.a).distanceTo(A2V(x.b)) > 1e-9), false, { sub: 'Polycurve' }), a.o.layer); } else addObj(F.arc, a.o.layer);
   sync(); updateUI(); log(`Fillet radius ${fcR}.`);
-}, { alias: ['fc'] });
+}, { alias: ['fc', 'fillet'] });
 def('FilletCorners', 'filletcorners', '폴리라인의 모든 꼭짓점을 반지름 R 원호로 라운드 처리합니다 (예: 라운드 사각형). 결과는 정확한 NURBS 커브입니다.', async () => {
   const cs = await getObjects('Select polylines to fillet corners', o => isCurve(o) && o.kind === 'poly' && o.pts.length > 2); const R = Math.abs(await getNumber('Radius', fcR)) || fcR; fcR = R;
   const pairs = []; let skipped = 0;
@@ -3554,6 +3715,7 @@ const IC = {
   move: `<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${K}" stroke-width="1.5" fill="none"/>`,
   copy: `<rect x="3" y="3" width="11" height="11" stroke="${K}" stroke-width="1.4" fill="none"/><rect x="10" y="10" width="11" height="11" fill="${F}" stroke="${B}"/>`,
   rotate: `<path d="M19 12a7 7 0 1 1-2.1-5" stroke="${K}" stroke-width="1.6" fill="none"/><path d="M17.5 2.5v4.6h-4.6" stroke="${R}" stroke-width="1.6" fill="none"/>`,
+  stretch: `<rect x="2.5" y="8" width="7" height="8" stroke="#999" stroke-dasharray="2 1.5" fill="none"/><rect x="2.5" y="8" width="14" height="8" stroke="${K}" fill="${F}"/><path d="M15 12h6.5m-2.5-2.5l2.5 2.5-2.5 2.5" stroke="${R}" stroke-width="1.5" fill="none"/>`,
   scale: `<rect x="3" y="11" width="10" height="10" stroke="${K}" fill="${F}"/><rect x="3" y="3" width="18" height="18" stroke="#999" stroke-dasharray="2 1.5" fill="none"/><path d="M11 13l8-8m-5 0h5v5" stroke="${R}" stroke-width="1.5" fill="none"/>`,
   mirror: `<path d="M12 2v20" stroke="${R}" stroke-dasharray="2 1.5"/><path d="M9 6L3 18h6z" fill="${F}" stroke="${B}"/><path d="M15 6l6 12h-6z" stroke="${B}" fill="none"/>`,
   array: [0, 1, 2].map(i => [0, 1, 2].map(j => `<rect x="${3 + i * 6.5}" y="${3 + j * 6.5}" width="5" height="5" fill="${i + j ? 'none' : F}" stroke="${B}"/>`).join('')).join(''),
@@ -3669,7 +3831,7 @@ const MENUS = {
   Surface: ['Plane', 'PlanarSrf', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '-', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces'],
   SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeFace', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
-  Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '-', 'Array', 'ArrayPolar'],
+  Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Stretch', 'Mirror', '-', 'Array', 'ArrayPolar'],
   Dimension: ['Dim'],
   Analyze: ['Distance', 'Length', 'Area', 'Volume', '-', 'BoundingBox', 'What'],
   Render: ['SendToKShot', '-', 'Rendered', 'ViewCaptureToFile'],
@@ -3683,7 +3845,7 @@ const TABS = {
   'Select': ['SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast'],
   'Viewport Layout': ['4View', 'MaxViewport', '|', 'Top', 'Front', 'Right', 'Perspective'],
   'Visibility': ['Hide', 'Show', 'Lock', 'Unlock'],
-  'Transform': ['Move', 'Copy', 'Rotate', 'Scale', 'Mirror', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
+  'Transform': ['Move', 'Copy', 'Rotate', 'Scale', 'Stretch', 'Mirror', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
   'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
   'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '|', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces', '|', 'Volume'],
@@ -3709,10 +3871,10 @@ const SIDEBAR = [
   ['Explode'], ['Trim'],
   ['Split'], ['PointsOn'],
   ['Move', 'Copy', 'Mirror'], ['Rotate'],
-  ['Scale'], ['Array'],
+  ['Scale', 'Stretch'], ['Array'],
   ['Distance', 'Dim'], ['Delete'],
   ['Gumball']];
-const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
+const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', Scale: 'Scale', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
 let FLY_PICK = {}; try { FLY_PICK = JSON.parse(localStorage.getItem('k-rhino-flyout') || '{}') || {}; } catch (e) { }
 const flyShown = g => { const p = FLY_PICK[g[0]]; return p && g.includes(p) && CMD[p] ? p : g[0]; };
 const sideBtn = (g, gi) => { const c = flyShown(g); if (g.length === 1) return btn(c); return `<button class="tb fly" data-c="${c}" data-g="${gi}" title="${c} — ${CMD[c].ko}\n(오른쪽 클릭·길게 누르기·모서리 ▸: ${FLY_GROUP[g[0]] || ''} 도구 ${g.length}개)">${ICON(CMD[c].ic)}<i class="flytri"></i></button>`; };
@@ -4027,16 +4189,21 @@ function buildStatus() {
 /* =========================================================
    KEYBOARD
    ========================================================= */
-cmdInput.addEventListener('input', updateAC);
-let imeSubmit = false;
-cmdInput.addEventListener('compositionend', () => { if (imeSubmit) { imeSubmit = false; setTimeout(submitCmdLine, 0); } });
+cmdInput.addEventListener('compositionstart', () => { imeComposing = true; });
+cmdInput.addEventListener('input', e => { if (escPending() && !e.isComposing) { escClear = 0; cmdInput.value = ''; } updateAC(); });
+cmdInput.addEventListener('blur', () => { imeComposing = false; });
+// Windows Chrome + Korean IME: one Enter press arrives as keydown 229 (ends the composition) and then a second keydown 13.
+// Submit once: whichever comes first wins and the other is dropped (else the extra Enter repeated the last command).
+let imeSubmit = false, imeAt = -1e9;
+// Esc during a Korean IME composition: the IME commits its text after our keydown, so clear the line once more afterwards
+cmdInput.addEventListener('compositionend', () => { imeComposing = false; if (escPending()) { setTimeout(() => { escClear = 0; cmdInput.value = ''; updateAC(); }, 0); return; } if (imeSubmit) setTimeout(() => { if (!imeSubmit) return; imeSubmit = false; imeAt = performance.now(); submitCmdLine(); }, 0); });
 cmdInput.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { e.preventDefault(); imeSubmit = false; cmdInput.value = ''; updateAC(); escape(); cmdInput.blur(); return; }
   if ((e.key === 'Enter' || e.key === ' ') && (e.isComposing || e.keyCode === 229)) { imeSubmit = true; return; }
-  if (e.key === 'Enter' || (e.key === ' ' && !/^'/.test(cmdInput.value))) { e.preventDefault(); submitCmdLine(); return; }
+  if (e.key === 'Enter' || (e.key === ' ' && !/^'/.test(cmdInput.value))) { e.preventDefault(); if (performance.now() - imeAt < 300) return; if (imeSubmit) { imeSubmit = false; imeAt = performance.now(); } submitCmdLine(); return; }
   if (e.key === 'Tab' && acItems.length) { e.preventDefault(); cmdInput.value = acItems[acIdx]; updateAC(); return; }
   if (e.key === 'ArrowDown') { if (acMove(1)) e.preventDefault(); return; }
   if (e.key === 'ArrowUp') { if (acMove(-1)) e.preventDefault(); return; }
-  if (e.key === 'Escape') { e.preventDefault(); cmdInput.value = ''; updateAC(); escape(); cmdInput.blur(); return; }
 });
 cmdInput.addEventListener('blur', () => setTimeout(() => { acEl.style.display = 'none'; }, 150));
 document.addEventListener('keydown', e => {
@@ -4063,7 +4230,7 @@ document.addEventListener('keydown', e => {
   if (t === cmdInput) return;
   if (e.key === 'Escape') { e.preventDefault(); escape(); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !S.req) { e.preventDefault(); if (S.sel.size) runCommand('Delete'); return; }
-  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleText(''); return; }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (cmdInput.value.trim()) submitCmdLine(); else handleText(''); return; }
   let ch = e.key.length === 1 ? e.key : null;
   if (!ch || /[\u3131-\u318E\uAC00-\uD7A3]/.test(ch)) { const m = /^Key([A-Z])$/.exec(e.code) || /^Digit([0-9])$/.exec(e.code) || /^Numpad([0-9])$/.exec(e.code); if (m) ch = m[1].toLowerCase(); else ch = { Comma: ',', Period: '.', Minus: '-', Slash: '/', NumpadDecimal: '.', NumpadSubtract: '-' }[e.code] || ch; }
   if (ch && !e.altKey) { e.preventDefault(); cmdInput.focus(); cmdInput.value += ch; updateAC(); }
@@ -4197,7 +4364,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
+window.__K = { nurbsEdge, arcNurbs, THREE, faceList, occAffine, get rev() { return sceneRev; }, VCACHE, S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
