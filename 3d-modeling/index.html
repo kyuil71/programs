@@ -1445,7 +1445,10 @@ const selObjs = () => [...S.sel].map(getObj).filter(Boolean);
    ========================================================= */
 const wrap = $('vpwrap'), canvas = $('cv');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });   // ask for the discrete GPU
-renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+// No graphics card in use (Windows "Microsoft Basic Render Driver", SwiftShader, llvmpipe): every pixel is drawn by the
+// CPU, so draw at 1 pixel per screen point and without multisampling — about 4x less work on a 2x display.
+const SOFT_GPU = (() => { try { const gl = renderer.getContext(), d = gl.getExtension('WEBGL_debug_renderer_info'); return /Basic Render|SwiftShader|llvmpipe|Software/i.test(d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : ''); } catch (e) { return false; } })();
+renderer.setPixelRatio(SOFT_GPU ? 1 : Math.min(2, window.devicePixelRatio || 1));
 renderer.autoClear = false;
 const scene = new THREE.Scene(), ovScene = new THREE.Scene(), axScene = new THREE.Scene();
 const objRoot = new THREE.Group(); scene.add(objRoot);
@@ -1757,7 +1760,7 @@ function renderAll() {
       let e = VCACHE.get(v);
       if (!e || e.W !== W || e.H !== Hh || e.hdr !== rend) {
         if (e) e.rt.dispose();
-        e = { rt: rend ? new THREE.WebGLRenderTarget(W, Hh, { samples: 4, type: THREE.HalfFloatType }) : new THREE.WebGLRenderTarget(W, Hh, { samples: 4, colorSpace: THREE.SRGBColorSpace }), W, H: Hh, hdr: rend, rev: -1, sig: '' };
+        e = { rt: rend ? new THREE.WebGLRenderTarget(W, Hh, { samples: SOFT_GPU ? 0 : 4, type: THREE.HalfFloatType }) : new THREE.WebGLRenderTarget(W, Hh, { samples: SOFT_GPU ? 0 : 4, colorSpace: THREE.SRGBColorSpace }), W, H: Hh, hdr: rend, rev: -1, sig: '' };
         VCACHE.set(v, e);
       }
       if (e.rev !== sceneRev || e.sig !== sig) {
@@ -2286,8 +2289,8 @@ function request(r) {
   if (S.abort && S.cmd) return Promise.reject(CANCEL);   // Esc / a new command ends the running command even if it catches one cancel
   if (r.type === 'point' && (r.base || r.axis) && !S.tipShown) { S.tipShown = true; log('Tip: type a number + Enter to lock the distance, <angle (e.g. <45) to lock the angle, Tab to lock the current direction — then click.'); }
   return new Promise((res, rej) => { S.req = { ...r, res, rej }; setPrompt(); hoverUpdate(); updateGumball(); feedTypeahead(); }); }
-function finishReq(val) { const r = S.req; if (!r) return; S.req = null; clearPreview(); clearXP(r); hideSnap(); setPrompt(); r.res(val); }
-function cancelReq() { const r = S.req; if (!r) return; S.req = null; clearPreview(); clearXP(r); hideSnap(); setPrompt(); r.rej(CANCEL); }
+function finishReq(val) { const r = S.req; if (!r) return; S.req = null; safe(() => { clearPreview(); clearXP(r); hideSnap(); setPrompt(); }, 'finishReq'); r.res(val); }
+function cancelReq() { const r = S.req; if (!r) return; S.req = null; safe(() => { clearPreview(); clearXP(r); hideSnap(); setPrompt(); }, 'cancelReq'); r.rej(CANCEL); }
 
 async function getPoint(prompt, o = {}) { const r = await request({ type: 'point', prompt, ...o }); return r; }
 async function getNumber(prompt, def, o = {}) { const r = await request({ type: 'number', prompt, def, ...o }); return r; }
@@ -2313,7 +2316,7 @@ function hangulToKeys(t) { // text typed with a Korean (2-set) keyboard layout �
 function parseNum(s) { s = s.trim(); if (!/^[-+*/().\d\se]+$/i.test(s)) return NaN; try { const v = Function('"use strict";return (' + s + ')')(); return typeof v === 'number' && isFinite(v) ? v : NaN; } catch { return NaN; } }
 function handleText(text) {
   const r = S.req; text = hangulToKeys(text.trim());
-  if (!r && S.cmd) { TYPEAHEAD.push(text); return; }
+  if (!r && S.cmd) { TYPEAHEAD.push(text); watchStuck(text ? `입력 ${text}` : 'Enter', 4000); return; }   // typed ahead: normally picked up by the next prompt within moments
   if (!r) { if (!text) { if (S.lastCmd) runCommand(S.lastCmd); return; } const n = resolveCmd(text); if (n) runCommand(n); else log(`Unknown command: ${text}`); return; }
   // transparent commands while a command is running
   const tn = text && resolveCmd(text.replace(/^'/, '')); if (tn && CMD[tn].t && !r.options?.some(op => op.toLowerCase().startsWith(text.toLowerCase()))) { CMD[tn].fn(); return; }
@@ -2373,19 +2376,48 @@ function resolveCmd(t) { t = t.replace(/^[_!-]+/, '').toLowerCase(); for (const 
 const NO_REPEAT = new Set(['Delete', 'Redo', 'Undo', 'Hide', 'Show', 'Lock', 'Unlock', 'PointsOn', 'PointsOff', 'What', 'ViewCaptureToFile', 'DisplayPanel', 'Help']);
 let escClear = 0, imeComposing = false;
 const escPending = () => escClear && performance.now() - escClear < 600;
+// A command must never be left "running" with nobody waiting for input: then typed commands are only queued and icon
+// clicks only wait, so the program looks dead. Every step that could throw now runs inside try/finally, and a watchdog
+// ends a command that sits without a prompt while the user asks for something else.
+let RUN = 0;
+const safe = (f, what) => { try { f(); } catch (e) { console.error(what, e); } };
+function forceEnd(why) {
+  const was = S.cmd; if (!was) return; RUN++;
+  S.cmd = null; S.req = null; S.abort = false; S.hl.clear(); document.body.classList.remove('busy');
+  safe(() => { clearPreview(); clearXP(); hideSnap(); hideTip(); document.getElementById('sweepdlg')?.remove(); setPrompt(); updateGumball(); updateUI(); redraw(); }, 'forceEnd cleanup');
+  log(`⚠ '${was}' 명령이 응답하지 않아 종료했습니다${why ? ' (' + why + ')' : ''}. 계속 사용하실 수 있습니다.`); console.warn('K-Rhino watchdog ended', was, why);
+  const p = S.pendingCmd; S.pendingCmd = null; if (p) runCommand(p[0], p[1]); else feedTypeahead();
+}
+function watchStuck(why, ms = 1500) {   // called when the user wants something while a command runs without a prompt
+  const run = RUN, t0 = performance.now();
+  const check = () => {
+    if (RUN !== run || !S.cmd || S.req) return;
+    // legitimately busy: computing, or waiting for the geometry kernel to download — give it time
+    if ((document.body.classList.contains('busy') && performance.now() - t0 < 15000) || (typeof KS !== 'undefined' && KS.state === 'loading' && performance.now() - t0 < 120000)) { setTimeout(check, 500); return; }
+    forceEnd(why);
+  };
+  setTimeout(check, ms);
+}
 async function runCommand(name, arg) {
   const c = CMD[name]; if (!c) return log(`Unknown command: ${name}`);
   if (c.t) { try { const r = c.fn(arg); if (r && r.catch) r.catch(e => { if (e !== CANCEL) { if (!e.user) console.error(e); log((e.user ? 'ⓘ ' : 'Error: ') + (e.message || e)); } }); } catch (e) { if (!e.user) console.error(e); log((e.user ? 'ⓘ ' : 'Error: ') + (e.message || e)); } return; }
-  if (S.cmd) { S.pendingCmd = [name, arg]; S.abort = true; TYPEAHEAD.length = 0; if (S.req) cancelReq(); return; }   // a new command replaces the running one
-  S.cmd = name; if (!name.startsWith('_')) { if (!NO_REPEAT.has(name)) S.lastCmd = S.repeatAs || name; log(`Command: ${name}`); showHelp(name); }
-  S.repeatAs = null;
-  updateGumball(); updateUI();
-  try { await c.fn(arg); }
-  catch (e) { if (e === CANCEL) log('Command canceled.'); else if (e.user) log('ⓘ ' + e.message); else { console.error(e); log('Error: ' + (e.message || e)); } }
+  if (S.cmd) { S.pendingCmd = [name, arg]; S.abort = true; TYPEAHEAD.length = 0; if (S.req) cancelReq(); else watchStuck(`새 명령 ${name}`); return; }   // a new command replaces the running one
+  const run = ++RUN;
+  S.cmd = name;
+  try {
+    if (!name.startsWith('_')) { if (!NO_REPEAT.has(name)) S.lastCmd = S.repeatAs || name; log(`Command: ${name}`); safe(() => showHelp(name), 'showHelp'); }
+    S.repeatAs = null;
+    safe(updateGumball, 'updateGumball'); safe(updateUI, 'updateUI');
+    await c.fn(arg);
+  }
+  catch (e) { if (RUN === run) { if (e === CANCEL) log('Command canceled.'); else if (e.user) log('ⓘ ' + e.message); else { console.error(e); log('Error: ' + (e.message || e)); } } }
   finally {
-    S.cmd = null; S.req = null; S.abort = false; S.hl.clear(); clearPreview(); clearXP(); hideSnap(); hideTip(); if (SUB.edges.length || (SUB.faces && SUB.faces.length)) { SUB.edges = []; if (SUB.faces) SUB.faces = []; rebuildCV(); }
-    document.getElementById('sweepdlg')?.remove(); setPrompt(); updateGumball(); updateUI(); redraw();
-    const p = S.pendingCmd; S.pendingCmd = null; if (p) runCommand(p[0], p[1]); else feedTypeahead();
+    if (RUN === run) {   // (a command ended by the watchdog that wakes up later must not touch the current state)
+      S.cmd = null; S.req = null; S.abort = false; S.hl.clear();
+      safe(() => { clearPreview(); clearXP(); hideSnap(); hideTip(); if (SUB.edges.length || (SUB.faces && SUB.faces.length)) { SUB.edges = []; if (SUB.faces) SUB.faces = []; rebuildCV(); } }, 'command cleanup');
+      safe(() => { document.getElementById('sweepdlg')?.remove(); setPrompt(); updateGumball(); updateUI(); redraw(); }, 'command UI');
+      const p = S.pendingCmd; S.pendingCmd = null; if (p) runCommand(p[0], p[1]); else feedTypeahead();
+    }
   }
 }
 
@@ -2525,7 +2557,7 @@ function subPick(v, x, y) {
 }
 function rightClick() { if (S.req) handleText(''); else if (S.lastCmd) runCommand(S.lastCmd); }
 function escape() {
-  TYPEAHEAD.length = 0; S.pendingCmd = null; hideTip();
+  TYPEAHEAD.length = 0; S.pendingCmd = null; hideTip(); if (S.cmd && !S.req) watchStuck('Esc');
   if (cmdInput.value) { cmdInput.value = ''; updateAC(); } escClear = imeComposing ? performance.now() : 0; imeComposing = false;   // Esc always resets the command line (a Korean syllable still being composed is cleared when the IME commits it)
   if (S.cmd && !GUM.drag) { S.abort = true; if (S.req) cancelReq(); else log('Canceling…'); return; }
   if (GUM.drag) { const dr = GUM.drag; dr.moved = false; dr.M = null; for (const id of dr.ids) { const g = VIS.get(id); if (g) { g.matrixAutoUpdate = true; } } GUM.drag = null; ptr.down = false; ptr.mode = null; hideTip(); updateGumball(); return; }
@@ -3983,7 +4015,8 @@ function fillLate() {
     document.querySelectorAll('img[data-thumb]').forEach(img => { const u = matThumb(img.dataset.thumb); if (u) img.src = u; img.removeAttribute('data-thumb'); });
   }, 30);
 }
-function updateUI() {
+function updateUI() { try { updateUI_(); } catch (e) { console.error('updateUI', e); } }   // a panel error must never break a command or a click
+function updateUI_() {
   // status bar
   const L = S.layers[S.cur];
   $('st-layer').innerHTML = `<i style="background:${L.color}"></i>${esc(L.name)}`;
@@ -4345,6 +4378,7 @@ canvas.addEventListener('webglcontextrestored', () => {
 }, false);
 log('K·Rhino 3D — Rhinoceros-style NURBS/solid modeler (single-file web edition)');
 log('Type a command (e.g. Box, Circle, ExtrudeCrv, BooleanDifference) or pick a tool. F1 for help, F11 for full screen.');
+if (SOFT_GPU) log('ⓘ 이 PC는 그래픽 카드를 쓰지 않고(소프트웨어 렌더링) 화면을 그리고 있어 느릴 수 있습니다 — 화면 해상도를 낮춰 그립니다. Windows 장치 관리자에서 디스플레이 어댑터 드라이버를 설치하면 훨씬 빨라집니다.');
 let restored = false, restoredUi = false;
 loadKernel().catch(() => log('ⓘ NURBS kernel is not available on this host — Lite mode: curves, SubD, meshes, booleans and materials all work; FilletEdge/Shell/STEP need the standalone file.'));
 views.forEach(v => zoomBox(v, new THREE.Box3(V(-30, -30, 0), V(30, 30, 0))));
@@ -4364,7 +4398,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { nurbsEdge, arcNurbs, THREE, faceList, occAffine, get rev() { return sceneRev; }, VCACHE, S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
+window.__K = { CMD, nurbsEdge, arcNurbs, THREE, faceList, occAffine, get rev() { return sceneRev; }, VCACHE, S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
