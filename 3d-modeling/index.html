@@ -4030,6 +4030,95 @@ def('Flip', 'flip', '서피스·폴리서피스의 법선(앞뒤) 방향을 뒤�
   replaceMany(pairs); log(`Flipped ${objs.length} object(s).`);
 }, { alias: ['dir'] });
 
+/* ---------- Project / Pull: curves and points onto surfaces, solids, SubD and meshes ----------
+   Project = along the active construction plane's normal (Rhino: toward the CPlane), hitting every surface in the way (both sides of a solid).
+   Pull    = each point of the curve goes to the closest point of the surface. Breps are exact (kernel); SubD and meshes use their triangles. */
+let projDel = false;
+const projOpt = () => `DeleteInput=${projDel ? 'Yes' : 'No'}`;
+function projTargetsBox(ts) { const b = new THREE.Box3(); ts.forEach(o => b.union(objBox(o))); return b; }
+function triMeshOf(ts) {           // one raycastable mesh from SubD/mesh targets (double-sided)
+  const pos = []; for (const o of ts) { const t = objTris(o); if (t) for (const x of t.pos) pos.push(x); }
+  if (!pos.length) return null; const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return new THREE.Mesh(g, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+}
+function rayHits(mesh, p, dir, L) { const rc = new THREE.Raycaster(p.clone().addScaledVector(dir, -L), dir, 0, 2 * L); const hs = rc.intersectObject(mesh, false), out = [];
+  for (const h of hs) if (!out.some(q => q.distanceTo(h.point) < 1e-6)) out.push(h.point.clone()); return out; }
+function crvSamples(c, n) { const P = crvDense(c); return P.length > 1 ? resample(P, n) : P; }
+/* chain per-sample hit lists into polylines: each new hit continues the nearest open run within a jump limit */
+function chainHits(rows, jump) {
+  const done = []; let open = [];
+  for (const hits of rows) { const next = [], used = new Set();
+    for (const run of open) { let best = -1, bd = jump; hits.forEach((h, i) => { if (used.has(i)) return; const d = h.distanceTo(run[run.length - 1]); if (d < bd) { bd = d; best = i; } });
+      if (best >= 0) { used.add(best); run.push(hits[best]); next.push(run); } else done.push(run); }
+    hits.forEach((h, i) => { if (!used.has(i)) next.push([h]); }); open = next; }
+  return done.concat(open).filter(r => r.length > 1);
+}
+function curveFromPts(P, closed) {
+  if (P.length < 2) return null;
+  if (closed && P.length > 3 && P[0].distanceTo(P[P.length - 1]) < 1e-6) P = P.slice(0, -1);
+  if (kernelOK() && P.length >= 3) { try { return mkOccCurve(nurbsEdge(interpCurve(P, closed && P.length > 3)), {}); } catch (e) { } }
+  return mkCurve('poly', closed ? [...P, P[0]] : P, false);
+}
+function projectExact(c, t, dir, L) {        // curve swept along dir through the target, intersected with it
+  const w = curveToWire(c), tr = new OC.gp_Trsf(); tr.SetTranslation(gV(dir.clone().multiplyScalar(-L)));
+  const moved = new OC.BRepBuilderAPI_Transform(w, tr, true, false).Shape(), sweep = new OC.BRepPrimAPI_MakePrism(moved, gV(dir.clone().multiplyScalar(2 * L)), false, true).Shape();
+  const s = new OC.BRepAlgoAPI_Section(shapeOf(t), sweep, true);
+  // drop pieces lying along the projection direction (walls parallel to it: box sides, vertical cylinder walls) — Rhino leaves those out
+  const along = E => { const ad = new OC.BRepAdaptor_Curve(E), f = ad.FirstParameter(), l = ad.LastParameter(); let P = null;
+    for (let i = 0; i <= 6; i++) { const q = p2V(ad.Value(f + (l - f) * i / 6)); if (P) { const d = q.clone().sub(P); if (d.length() > 1e-9 && Math.abs(d.normalize().dot(dir)) < 0.999) return false; } P = q; } return true; };
+  const ed = explore(s.Shape(), 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(E => !along(E));
+  return edgeChains(ed).map(ch => { try { return mkOccCurve(wireFromEdges(ch)); } catch (e) { return mkOccCurve(compound(ch)); } });
+}
+function projectPointExact(p, t, dir, L) {
+  const e = new OC.BRepBuilderAPI_MakeEdge(gP(p.clone().addScaledVector(dir, -L)), gP(p.clone().addScaledVector(dir, L))).Edge();
+  const s = new OC.BRepAlgoAPI_Section(shapeOf(t), e, true), out = [];
+  for (const vx of explore(s.Shape(), 'TopAbs_VERTEX')) { const q = p2V(OC.BRep_Tool.Pnt(OC.TopoDS.Vertex(vx))); if (!out.some(r => r.distanceTo(q) < 1e-6)) out.push(q); } return out;
+}
+async function projPickTargets(prompt, srcIds) {
+  const ts = await getObjects(prompt, o => !srcIds.has(o.id) && (isBrep(o) || isSubD(o) || isMesh(o)), { noPre: true });
+  if (ts.some(isBrep)) await needFull('Project'); return ts;
+}
+async function projSources(verb) {
+  for (;;) { const r = await request({ type: 'select', prompt: `Select curves and points to ${verb} ( ${projOpt()} ). Press Enter when done`, filter: o => isCurve(o) || o.type === 'point', options: [projOpt()] });
+    if (r && r.option) { projDel = !projDel; continue; }
+    const sel = selObjs().filter(o => isCurve(o) || o.type === 'point'); if (sel.length) { sel.forEach(x => S.hl.add(x.id)); return sel; }
+    if (r === 'enter') throw CANCEL; }
+}
+function projFinish(srcs, out, what) {
+  if (!out.length) return log(`Nothing to ${what}: the curves and points miss the surfaces.`);
+  checkpoint(); if (projDel) removeIds(srcs.map(o => o.id)); const ids = out.map(o => addObj(o).id); S.lastCreated = ids; S.sel.clear(); ids.forEach(i => S.sel.add(i));
+  sync(); updateUI(); log(`${out.filter(o => o.type === 'curve').length} curve(s), ${out.filter(o => o.type === 'point').length} point(s) ${what === 'project' ? 'projected' : 'pulled'}.`);
+}
+def('Project', 'project', '커브·점을 작업평면 방향(위에서 내려다보는 방향)으로 서피스·솔리드·SubD·메시 위에 투영합니다.', async () => {
+  let srcs = selObjs().filter(o => isCurve(o) || o.type === 'point'); if (srcs.length) { srcs.forEach(x => S.hl.add(x.id)); log(`${srcs.length} object(s) selected`); } else srcs = await projSources('project');
+  const ts = await projPickTargets('Select surfaces, polysurfaces or meshes to project onto', new Set(srcs.map(o => o.id)));
+  const dir = P_().n.clone().normalize(), box = projTargetsBox(ts); srcs.forEach(o => box.union(objBox(o))); const L = box.getSize(V()).length() * 2 + 10;
+  await busy(); const out = [], soft = ts.filter(o => !isBrep(o)), mesh = soft.length ? triMeshOf(soft) : null;
+  for (const c of srcs) {
+    if (c.type === 'point') { const p = A2V(c.p); for (const t of ts.filter(isBrep)) { try { projectPointExact(p, t, dir, L).forEach(q => out.push(mkPoint(q))); } catch (e) { } }
+      if (mesh) rayHits(mesh, p, dir, L).forEach(q => out.push(mkPoint(q))); continue; }
+    for (const t of ts.filter(isBrep)) { try { out.push(...projectExact(c, t, dir, L)); } catch (e) { log(`Could not project onto ${typeName(t)}: ${e.message}`); } }
+    if (mesh) { const N = 300, Q = crvSamples(c, N), step = polyLen(Q) / N || 1;
+      for (const run of chainHits(Q.map(p => rayHits(mesh, p, dir, L)), Math.max(step * 12, box.getSize(V()).length() * 0.02))) {
+        const cl = c.closed && run.length > N * 0.9 && run[0].distanceTo(run[run.length - 1]) < step * 3; out.push(mkCurve('poly', cl ? [...run.slice(0, -1), run[0]] : run, false)); } }
+  }
+  projFinish(srcs, out.filter(Boolean), 'project');
+}, { alias: ['proj', 'projectcrv'] });
+def('Pull', 'pull', '커브·점을 서피스·솔리드·SubD·메시의 가장 가까운 곳으로 끌어당겨 붙입니다 (법선 방향 투영).', async () => {
+  let srcs = selObjs().filter(o => isCurve(o) || o.type === 'point'); if (srcs.length) { srcs.forEach(x => S.hl.add(x.id)); log(`${srcs.length} object(s) selected`); } else srcs = await projSources('pull');
+  const ts = await projPickTargets('Select surfaces, polysurfaces or meshes to pull onto', new Set(srcs.map(o => o.id)));
+  await busy(); const breps = ts.filter(isBrep), soft = ts.filter(o => !isBrep(o)), tris = [];
+  let shape = null; if (breps.length) shape = breps.length === 1 ? shapeOf(breps[0]) : compound(breps.map(shapeOf));
+  for (const o of soft) { const t = objTris(o); if (t) for (let i = 0; i + 8 < t.pos.length; i += 9) tris.push(new THREE.Triangle(V(t.pos[i], t.pos[i + 1], t.pos[i + 2]), V(t.pos[i + 3], t.pos[i + 4], t.pos[i + 5]), V(t.pos[i + 6], t.pos[i + 7], t.pos[i + 8]))); }
+  const near = p => { let best = null, bd = Infinity; if (shape) { const q = nearestOnShape(shape, p); bd = q.distanceTo(p); best = q; }
+    const tmp = V(); for (const tr of tris) { tr.closestPointToPoint(p, tmp); const d = tmp.distanceTo(p); if (d < bd) { bd = d; best = tmp.clone(); } } return best; };
+  const out = [];
+  for (const c of srcs) { if (c.type === 'point') { const q = near(A2V(c.p)); if (q) out.push(mkPoint(q)); continue; }
+    const n = c.kind === 'line' || (c.kind === 'poly' && c.pts.length <= 2) ? 40 : 120, Q = crvSamples(c, c.closed ? n + 1 : n).map(near).filter(Boolean);
+    const r = curveFromPts(Q, c.closed); if (r) out.push(r); }
+  projFinish(srcs, out, 'pull');
+}, { alias: ['pullcrv'] });
+
 /* =========================================================
    ICONS (24×24, Rhino-like)
    ========================================================= */
@@ -4077,6 +4166,8 @@ const IC = {
   chamfercrv: `<path d="M3 21V10l7-7h11" stroke="${K}" stroke-width="2" fill="none"/><path d="M3 10l7-7" stroke="${R}" stroke-width="2.2"/>`,
   blendcrv: `<path d="M2 18h6" stroke="${K}" stroke-width="2"/><path d="M16 6h6" stroke="${K}" stroke-width="2"/><path d="M8 18c5 0 3-12 8-12" stroke="${R}" stroke-width="2" fill="none"/>`,
   divide: `<path d="M3 17c4-10 14-10 18 0" stroke="${K}" stroke-width="1.8" fill="none"/><circle cx="3" cy="17" r="1.8" fill="${R}"/><circle cx="7.5" cy="10.5" r="1.8" fill="${R}"/><circle cx="12" cy="9.5" r="1.8" fill="${R}"/><circle cx="16.5" cy="10.5" r="1.8" fill="${R}"/><circle cx="21" cy="17" r="1.8" fill="${R}"/>`,
+  project: `<path d="M4 4c4 4 12-2 16 2" stroke="${K}" stroke-width="1.8" fill="none"/><path d="M8 7v7M16 6v7" stroke="#999" stroke-dasharray="2 2"/><path d="M2 16c6-4 14 4 20 0v4c-6 4-14-4-20 0z" stroke="#999" fill="${F}"/><path d="M3 17c5-3 13 3 18 0" stroke="${R}" stroke-width="1.6" fill="none"/>`,
+  pull: `<path d="M3 15c6-6 12 6 18 0v5H3z" stroke="#999" fill="${F}"/><path d="M5 5l3 3 4-2 4 2 3-3" stroke="${K}" stroke-width="1.6" fill="none"/><path d="M8 8v4M16 8v4" stroke="#999"/><path d="M6.5 10.5L8 12.5l1.5-2M14.5 10.5l1.5 2 1.5-2" stroke="#999" fill="none"/><path d="M4 14.5c5-4 11 4 16-.5" stroke="${R}" stroke-width="1.6" fill="none"/>`,
   projectcplane: `<path d="M5 4c4 6 10 0 14 6" stroke="${K}" stroke-width="1.8" fill="none"/><path d="M2 18l4-3h16l-4 3z" stroke="#999" fill="${F}"/><path d="M5 17c4-2 10 0 14-2" stroke="${R}" stroke-width="1.6" fill="none"/>`,
   section: `<path d="M4 8l8-5 8 5v8l-8 5-8-5z" stroke="${K}" fill="${F}"/><path d="M2 13l20-2" stroke="${R}" stroke-width="2"/>`,
   contour: `<path d="M4 8l8-5 8 5v8l-8 5-8-5z" stroke="${K}" fill="${F}"/><path d="M4 10h16M4 13h16M4 16h16" stroke="${R}" stroke-width="1.3"/>`,
@@ -4195,7 +4286,7 @@ const MENUS = {
   File: ['New', 'Open', 'Save', '-', 'Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL', '-', 'SendToKShot', 'ViewCaptureToFile', '-', 'Demo'],
   Edit: ['Undo', 'Redo', '-', 'Cut', 'CopyToClipboard', 'Paste', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Isolate', 'Unisolate', 'Lock', 'Unlock', '-', 'Group', 'Ungroup'],
   View: ['ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '-', '4View', 'MaxViewport', '-', 'Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '-', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '-', 'Grid'],
-  Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'ProjectToCPlane', '-', 'Section', 'Contour', '-', 'DupEdge', 'DupBorder', 'Intersect'],
+  Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'ProjectToCPlane', 'Project', 'Pull', '-', 'Section', 'Contour', '-', 'DupEdge', 'DupBorder', 'Intersect'],
   Surface: ['Plane', 'PlanarSrf', 'EdgeSrf', '-', 'OffsetSrf', 'Flip', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '-', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces'],
   SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeFace', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
@@ -4214,7 +4305,7 @@ const TABS = {
   'Viewport Layout': ['4View', 'MaxViewport', '|', 'Top', 'Front', 'Right', 'Perspective'],
   'Visibility': ['Hide', 'Show', 'Isolate', 'Unisolate', 'Lock', 'Unlock', '|', 'Group', 'Ungroup'],
   'Transform': ['Move', 'Copy', 'Rotate', 'Rotate3D', 'Scale', 'Scale2D', 'Stretch', 'Mirror', 'Orient', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
-  'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
+  'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'PointsOn', 'PointsOff', '|', 'Project', 'Pull', 'DupEdge', 'DupBorder', 'Intersect'],
   'Surface Tools': ['Plane', 'PlanarSrf', 'EdgeSrf', 'OffsetSrf', 'Flip', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '|', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces', '|', 'Volume'],
   'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeFace', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
@@ -4230,7 +4321,9 @@ const SIDEBAR = [
   ['Polyline', 'Line'], ['Curve', 'InterpCrv'],
   ['Circle', 'Circle2Pt', 'Circle3Pt'], ['Ellipse'],
   ['Arc', 'Arc3Pt'], ['Rectangle'],
-  ['Polygon'], ['FilletCrv', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Rebuild', 'Divide'],                                                     // Curve Tools
+  ['Polygon'], ['FilletCrv', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Rebuild', 'Divide'],
+  ['Project', 'Pull', 'DupEdge', 'DupBorder', 'Intersect', 'Section', 'Contour'],                                   // Curve From Object
+                                                       // Curve Tools
   ['Plane', 'PlanarSrf', 'EdgeSrf', 'ExtrudeCrv', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'OffsetSrf'],               // Surface Creation
   ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Pipe', 'ExtrudeSrf'],                                // Solid Creation
   ['BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'Cap', 'Shell', 'MakeSolid'],           // Solid Tools
@@ -4242,7 +4335,7 @@ const SIDEBAR = [
   ['Scale', 'Scale2D', 'Stretch'], ['Array'],
   ['Distance', 'Dim'], ['Delete'],
   ['Gumball']];
-const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', Scale: 'Scale', Rotate: 'Rotate', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
+const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Project: 'Curve From Object', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', Scale: 'Scale', Rotate: 'Rotate', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
 let FLY_PICK = {}; try { FLY_PICK = JSON.parse(localStorage.getItem('k-rhino-flyout') || '{}') || {}; } catch (e) { }
 const flyShown = g => { const p = FLY_PICK[g[0]]; return p && g.includes(p) && CMD[p] ? p : g[0]; };
 const sideBtn = (g, gi) => { const c = flyShown(g); if (g.length === 1) return btn(c); return `<button class="tb fly" data-c="${c}" data-g="${gi}" title="${c} — ${CMD[c].ko}\n(오른쪽 클릭·길게 누르기·모서리 ▸: ${FLY_GROUP[g[0]] || ''} 도구 ${g.length}개)">${ICON(CMD[c].ic)}<i class="flytri"></i></button>`; };
@@ -4389,7 +4482,7 @@ function propsHTML() {
   const o = objs[0], one = objs.length === 1, b = new THREE.Box3(); objs.forEach(x => b.union(objBox(x))); const c = b.getCenter(V()), s = b.getSize(V());
   const same = k => objs.every(x => x[k] === o[k]);
   let info = '';
-  if (one && o.type === 'curve') info = row('Length', `<input value="${fmt(polyLen(curvePts(o)))}" disabled>`) + (o.closed ? row('Area', `<input value="${fmt(newell(ringOf(curvePts(o))).length() / 2)}" disabled>`) : '') + (o.kind !== 'poly' ? row('Control pts', `<input value="${o.pts.length}${o.deg ? ' · degree ' + o.deg : ''}" disabled>`) : '');
+  if (one && o.type === 'curve') info = row('Length', `<input value="${fmt(polyLen(curvePts(o)))}" disabled>`) + (o.closed ? row('Area', `<input value="${fmt(newell(ringOf(curvePts(o))).length() / 2)}" disabled>`) : '') + (o.kind !== 'poly' && o.pts ? row('Control pts', `<input value="${o.pts.length}${o.deg ? ' · degree ' + o.deg : ''}" disabled>`) : '');
   if (one && o.type === 'brep') { if (OC) { const pr = (_memo.get(o) || {}).props; info = row('Faces', `<input value="${o.nf}${o.solid ? ' · closed (solid)' : ' · open'}" disabled>`) + (pr ? row('Area', `<input value="${fmt(pr.area)} mm²" disabled>`) + (o.solid ? row('Volume', `<input value="${fmt(pr.vol)} mm³" disabled>`) : '') : row(o.solid ? 'Area · Volume' : 'Area', `<button id="pp-calc" data-id="${o.id}">${o.solid ? '면적·부피 계산' : '면적 계산'}</button>`)); } else info = row('Kernel', `<input value="loading…" disabled>`); }
   if (one && o.type === 'subd') info = row('Cage', `<input value="${o.v.length} vertices · ${o.f.length} faces" disabled>`) + row('Creases', `<input value="${(o.cr || []).length}" disabled>`);
   if (one && o.type === 'mesh') info = row('Area', `<input value="${fmt(meshArea(o))} mm²" disabled>`) + (o.closed ? row('Volume', `<input value="${fmt(Math.abs(signedVolume(o.pos)))} mm³" disabled>`) : '') + row('Mesh', `<input value="${o.pos.length / 9} triangles" disabled>`);
