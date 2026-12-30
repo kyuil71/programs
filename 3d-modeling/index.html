@@ -663,8 +663,23 @@ function occAffine(o, M) {
     }
     done.push([E, ne]); return ne;
   };
+  // the kernel lists a face's edges in no particular order (an extrusion's side face: vertical, vertical, bottom, top),
+  // so chain them end to end ourselves — flipping an edge where needed — before building the wire
+  const ends = e => { const ad = new OC.BRepAdaptor_Curve(e); return [p2V(ad.Value(ad.FirstParameter())), p2V(ad.Value(ad.LastParameter()))]; };
+  const chain = es => {
+    if (es.length < 2) return es;
+    const P = es.map(ends), tol = Math.max(Z * 1e-5, 1e-6), used = new Array(es.length).fill(false), out = [es[0]]; used[0] = true;
+    let end = P[0][1];
+    for (let n = 1; n < es.length; n++) {
+      let best = -1, rev = false, bd = Infinity;
+      for (let j = 0; j < es.length; j++) if (!used[j]) { const d0 = P[j][0].distanceTo(end), d1 = P[j][1].distanceTo(end); if (d0 < bd) { bd = d0; best = j; rev = false; } if (d1 < bd) { bd = d1; best = j; rev = true; } }
+      if (best < 0 || bd > tol * 100) break;
+      used[best] = true; out.push(rev ? OC.TopoDS.Edge(es[best].Reversed()) : es[best]); end = rev ? P[best][0] : P[best][1];
+    }
+    return out.length === es.length ? out : es;
+  };
   const wireOf = W => { const es = explore(W, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(e => !OC.BRep_Tool.Degenerated(e)).map(mapEdge);
-    try { return wireFromEdges(es); } catch (e) { const ch = edgeChains(es); return wireFromEdges(ch[0].map(c => c.e)); } };
+    return wireFromEdges(chain(es)); };
   if (o.type === 'curve') {
     const es = explore(sh, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).map(mapEdge);
     return mkOccCurve(es.length === 1 ? es[0] : wireFromEdges(es), { name: o.name, layer: o.layer, color: o.color });
@@ -696,6 +711,15 @@ function occAffine(o, M) {
         const chk = p2V(ad.Value((u0 + u1) / 2, (v0 + v1) / 2)), want = mp(chk), ex = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(want)).Vertex(), exact);   // sanity: the mapped mid point lies on it
         if (!ex.NbSolution() || ex.Value() > Z * 1e-6) exact = null;
       } catch (e) { console.warn("exact affine face", e); exact = null; } }
+      // linear extrusions of any curve (ExtrudeCrv of a NURBS / closed curve): the mapped base curve, extruded along the
+      // mapped direction — the side face of an extruded solid keeps one clean surface
+      if (!exact && ty.includes('Extrusion')) { try {
+        const N = 128, Q = []; for (let i = 0; i <= N; i++) Q.push(mp(p2V(ad.Value(u0 + (u1 - u0) * i / N, v0))));
+        const base = nurbsEdge(interpCurve(Q, false)), dir = mp(p2V(ad.Value(u0, v1))).sub(mp(p2V(ad.Value(u0, v0))));
+        exact = OC.TopoDS.Face(explore(new OC.BRepPrimAPI_MakePrism(base, gV(dir), false, true).Shape(), 'TopAbs_FACE')[0]);
+        const want = mp(p2V(ad.Value((u0 + u1) / 2, (v0 + v1) / 2))), ex = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(want)).Vertex(), exact);
+        if (!ex.NbSolution() || ex.Value() > Z * 1e-5) exact = null;
+      } catch (e) { console.warn("extrusion affine face", e); exact = null; } }
       const nu = 33, nv = 33, arr = new OC.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
       for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) arr.SetValue(i + 1, k + 1, gP(mp(p2V(ad.Value(u0 + (u1 - u0) * i / (nu - 1), v0 + (v1 - v0) * k / (nv - 1))))));
       const srf = exact ? OC.BRep_Tool.Surface(exact) : new OC.GeomAPI_PointsToBSplineSurface(arr, 3, 3, OC.GeomAbs_Shape.GeomAbs_C2, Z * 1e-6).Surface();
@@ -726,7 +750,17 @@ function occAffine(o, M) {
     if (o.solid && typeStr(res) === 'FACE') { try { const tb = new OC.TopoDS_Builder(), shl = new OC.TopoDS_Shell(); tb.MakeShell(shl); tb.Add(shl, res); res = shl; } catch (e) { } }   // one closed face (sphere): wrap it in a shell
     const shells = explore(res, 'TopAbs_SHELL'); if (o.solid && shells.length === 1) { /* a sphere-like face has degenerate pole edges: its shell is closed though IsClosed may say no */ try { const so = new OC.BRepBuilderAPI_MakeSolid(OC.TopoDS.Shell(shells[0])).Solid(); OC.BRepLib.OrientClosedSolid(so); res = so; } catch (e) { } } }
   if (o.solid && typeStr(res) !== 'SOLID') { const t = occMakeSolid([mkBrep(res)]); if (!t.open) res = shapeOf(t.brep); }
-  const { b, solid, nf, ...rest } = o; void b; void solid; void nf; return mkBrep(res, { ...rest });
+  const { b, solid, nf, ...rest } = o; void b; void solid; void nf; const out = mkBrep(res, { ...rest });
+  // never hand back damaged geometry: every face must come back, and a solid's volume must scale by |det M|
+  const bad = msg => { const e = new Error(`Could not rebuild "${o.name || o.sub || 'object'}" (${msg}). It was left unchanged.`); e.user = true; throw e; };
+  if (out.nf < faceList(o).length) bad(`${faceList(o).length - out.nf} face(s) lost`);
+  if (o.solid) {
+    if (!out.solid) bad('result is not closed');
+    const vol = sh => { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g, false, false, false); return Math.abs(g.Mass()); };
+    const v0 = vol(sh), v1 = vol(shapeOf(out)), want = v0 * Math.abs(M.determinant());
+    if (v0 > 1e-9 && Math.abs(v1 - want) > 0.02 * want) bad(`volume ${fmt(v1, 3)} instead of ${fmt(want, 3)}`);
+  }
+  return out;
 }
 /* ---------- tessellation for display ---------- */
 function shapeSize(sh) { const box = new OC.Bnd_Box(); OC.BRepBndLib.Add(sh, box, false); if (box.IsVoid && box.IsVoid()) return { min: V(), max: V(), size: 1 }; const a = p2V(box.CornerMin()), b = p2V(box.CornerMax()); return { min: a, max: b, size: a.distanceTo(b) || 1 }; }
@@ -2501,6 +2535,8 @@ canvas.addEventListener('pointerdown', e => {
   if (!S.req || S.req.type === 'select') {
     const h = !S.req && gumHitTest(v, x, y); if (h) { ptr.mode = 'gum'; gumStart(h, v, x, y); return; }
     if (!S.req && S.cvOn.size) { let best = null; for (const c of cvList) { const s = project(v, c.p); const d = Math.hypot(s.x - x, s.y - y); if (d < 9 && (!best || d < best.d)) best = { ...c, d }; } if (best) { ptr.mode = 'cv'; ptr.cv = best; checkpoint(); return; } }
+    // Rhino: with no command running, press on an object and drag to move it (Alt = copy); a plain click still selects
+    if (!S.req && !e.shiftKey && !(e.ctrlKey || e.metaKey)) { const hit = pickObj(v, x, y, null, v.mode !== 'wireframe'); if (hit) { ptr.mode = 'drag'; ptr.dragHit = hit.id; ptr.drag = null; return; } }
     ptr.mode = 'select'; return;
   }
   ptr.mode = 'point';
@@ -2515,6 +2551,7 @@ canvas.addEventListener('pointermove', e => {
   if (ptr.down) {
     const dx = x - ptr.x, dy = y - ptr.y; ptr.x = x; ptr.y = y; if (Math.hypot(x - ptr.sx, y - ptr.sy) > 4) ptr.moved = true;
     if (ptr.mode === 'nav') { navDrag(ptr.v, dx, dy, ptr.how); return; }
+    if (ptr.mode === 'drag') { if (ptr.moved) dragMove(e, x, y); return; }
     if (ptr.mode === 'gum') { gumMove(x, y, e.shiftKey); return; }
     if (ptr.mode === 'cv') { const c = ptr.cv, o = getObj(c.id); if (!o) return; const P = cplane(ptr.v); let p = rayAt(ptr.v, x, y).intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(P.n, c.p), V()); if (!p) return; const sn = findSnap(ptr.v, x, y, new Set([c.id])); if (sn) p = sn.p; else if (S.gridSnap) { const s = S.grid.spacing, rel = p.clone().sub(c.p); p = c.p.clone().addScaledVector(P.u, Math.round(rel.dot(P.u) / s) * s).addScaledVector(P.v, Math.round(rel.dot(P.v) / s) * s); } if (o.type === 'subd') { const vv = o.v.slice(); vv[c.i] = V2A(p); replaceObj(o, { ...o, v: vv }); } else { const pts = o.pts.slice(); pts[c.i] = V2A(p); const n = { ...o, pts }; delete n.con; delete n.snaps; delete n.sub; delete n.segs; replaceObj(o, n); } sync(); showTip(x, y, `${fmt(p.x, 2)}, ${fmt(p.y, 2)}, ${fmt(p.z, 2)}`); return; }
     if (ptr.mode === 'select' && ptr.moved) { const r = { x0: Math.min(ptr.sx, x), y0: Math.min(ptr.sy, y), x1: Math.max(ptr.sx, x), y1: Math.max(ptr.sy, y) }; Object.assign(selRect.style, { display: 'block', left: r.x0 + 'px', top: r.y0 + 'px', width: (r.x1 - r.x0) + 'px', height: (r.y1 - r.y0) + 'px' }); selRect.classList.toggle('cross', x < ptr.sx); return; }
@@ -2523,7 +2560,8 @@ canvas.addEventListener('pointermove', e => {
 });
 function endPointer(e) {
   if (e.pointerType === 'touch') { ptr.touches.delete(e.pointerId); if (ptr.mode === 'pinch') { if (ptr.touches.size === 0) { ptr.mode = null; ptr.down = false; } return; } }
-  if (!ptr.down) return; ptr.down = false; const { x, y } = localXY(e); const v = ptr.v, mode = ptr.mode; ptr.mode = null;
+  if (!ptr.down) return; ptr.down = false; const { x, y } = localXY(e); const v = ptr.v; let mode = ptr.mode; ptr.mode = null;
+  if (mode === 'drag') { if (ptr.drag) { dragEnd(e); return; } mode = 'select'; }   // no movement: an ordinary click
   if (mode === 'nav') { if (!ptr.moved && ptr.btn === 2) rightClick(); return; }
   if (mode === 'gum') { gumEnd(); return; }
   if (mode === 'cv') { hideTip(); sync(); updateUI(); return; }
@@ -2535,10 +2573,43 @@ function endPointer(e) {
     if (ptr.moved) { hits = windowSelect(v, { x0: Math.min(ptr.sx, x), y0: Math.min(ptr.sy, y), x1: Math.max(ptr.sx, x), y1: Math.max(ptr.sy, y) }, x < ptr.sx, filter); }
     else { const o = pickObj(v, x, y, filter, !!S.req); hits = o ? [o] : []; }
     if (!add && !rem) S.sel.clear();
+    if (!r) hits = groupMates(hits.map(o => o.id)).map(getObj).filter(Boolean);   // a group is picked as a whole
     for (const o of hits) rem ? S.sel.delete(o.id) : S.sel.add(o.id);
     updateGumball(); redraw(); updateUISoon();   // highlight paints first; the properties panel follows
     if (r && r.one && hits.length) finishReq('pick');
   }
+}
+/* ---------- drag to move / Alt+drag to copy, without a command (Rhino) ----------
+   The grab point snaps to object snaps; the target snaps to other objects' snaps (or the grid); Shift (or Ortho) keeps
+   the move on the construction plane's axes; Esc cancels. */
+function dragStart() {
+  const v = ptr.v; if (!S.sel.has(ptr.dragHit)) { S.sel.clear(); groupMates([ptr.dragHit]).forEach(id => S.sel.add(id)); updateUISoon(); }
+  const ids = [...S.sel].filter(id => getObj(id)), objs = ids.map(getObj), P = cplane(v), hit = getObj(ptr.dragHit);
+  const sn = findSnap(v, ptr.sx, ptr.sy), c = objBox(hit).getCenter(V());
+  let base = sn ? sn.p.clone() : null; const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(P.n, base || c);
+  if (!base) base = rayAt(v, ptr.sx, ptr.sy).intersectPlane(plane, V()) || c.clone();
+  const xp = xformPreview(objs, new THREE.Matrix4()); xp.userData.keep = true;
+  ptr.drag = { ids, base, plane, xp, M: new THREE.Matrix4(), P, copy: false }; updateGumball(); redraw();
+}
+function dragMove(e, x, y) {
+  if (!ptr.drag) dragStart(); const d = ptr.drag, v = ptr.v;
+  const sn = findSnap(v, x, y, new Set(d.ids)); let p = sn ? sn.p.clone() : rayAt(v, x, y).intersectPlane(d.plane, V()); if (!p) return;
+  if (!sn && S.gridSnap) { const g = S.grid.spacing, du = p.clone().sub(d.base); p = d.base.clone().addScaledVector(d.P.u, Math.round(du.dot(d.P.u) / g) * g).addScaledVector(d.P.v, Math.round(du.dot(d.P.v) / g) * g).addScaledVector(d.P.n, du.dot(d.P.n)); }
+  let dv = p.sub(d.base);
+  if (S.ortho !== !!e.shiftKey) { const du = dv.dot(d.P.u), dw = dv.dot(d.P.v), dn = dv.dot(d.P.n), m = Math.max(Math.abs(du), Math.abs(dw), Math.abs(dn)); dv = m === Math.abs(du) ? d.P.u.clone().multiplyScalar(du) : m === Math.abs(dw) ? d.P.v.clone().multiplyScalar(dw) : d.P.n.clone().multiplyScalar(dn); }
+  d.copy = e.altKey; d.M.makeTranslation(dv.x, dv.y, dv.z); d.xp.matrix.copy(d.M);
+  clearPreview(); previewG.add(d.xp);
+  if (sn) { const s = project(v, sn.p); showSnap(s.x, s.y, sn.k); } else hideSnap();
+  showTip(x, y, `${d.copy ? '복사 (Alt)' : '이동'}  ${fmt(dv.length(), 3)}`); redrawLight();
+}
+function dragCancel() { const d = ptr.drag; if (!d) return; ptr.drag = null; ptr.mode = null; ptr.down = false; previewG.remove(d.xp); disposeObj3(d.xp); hideTip(); hideSnap(); redraw(); log('Drag canceled.'); }
+function dragEnd(e) {
+  const d = ptr.drag; ptr.drag = null; previewG.remove(d.xp); disposeObj3(d.xp); hideTip(); hideSnap();
+  const dv = new THREE.Vector3().setFromMatrixPosition(d.M); if (dv.length() < 1e-9) { redraw(); return; }
+  const copy = e.altKey || d.copy, out = applyXform(d.ids, d.M, copy);
+  if (copy && out.length) { S.sel.clear(); out.forEach(id => S.sel.add(id)); }
+  if (out.length) log(`${copy ? 'Copied' : 'Moved'} ${out.length} object(s) by ${fmt(dv.length(), 3)}.`);
+  updateGumball(); redraw(); updateUI();
 }
 canvas.addEventListener('pointerup', endPointer);
 canvas.addEventListener('pointercancel', endPointer);
@@ -2557,6 +2628,7 @@ function subPick(v, x, y) {
 }
 function rightClick() { if (S.req) handleText(''); else if (S.lastCmd) runCommand(S.lastCmd); }
 function escape() {
+  if (ptr.drag) { dragCancel(); return; }
   TYPEAHEAD.length = 0; S.pendingCmd = null; hideTip(); if (S.cmd && !S.req) watchStuck('Esc');
   if (cmdInput.value) { cmdInput.value = ''; updateAC(); } escClear = imeComposing ? performance.now() : 0; imeComposing = false;   // Esc always resets the command line (a Korean syllable still being composed is cleared when the IME commits it)
   if (S.cmd && !GUM.drag) { S.abort = true; if (S.req) cancelReq(); else log('Canceling…'); return; }
@@ -2817,7 +2889,7 @@ def('Stretch', 'stretch', '축의 시작점을 고정하고 한 방향(축 방�
   if (k < 0) throw Object.assign(new Error('Pick the new end on the same side as the axis end (a negative factor would mirror the objects).'), { user: true });
   const ids = applyXform(objs.map(o => o.id), M(k), stretchCopy);
   if (ids.length) log(`Stretched ${ids.length} object(s) ×${fmt(k, 4)} along the axis (length ${fmt(L, 3)} → ${fmt(L * k, 3)}).`);
-}, { alias: ['str', 'stretch1d'] });
+}, { alias: ['str', 'stretch1d', 'scale1d'] });
 let mirrorCopy = true;
 def('Mirror', 'mirror', '두 점이 정의하는 대칭면을 기준으로 객체를 대칭 복사합니다.', async () => {
   const objs = await getObjects('Select objects to mirror'); const P = P_(); let a;
@@ -2849,6 +2921,27 @@ def('_GumballValue', 'gumball', '', async ({ h, o, ids }) => {
 });
 
 // ---- edit
+/* ---------- clipboard (Rhino: Ctrl+C / Ctrl+X / Ctrl+V, paste in place) — kept in localStorage so it works across tabs ---------- */
+const CLIP = { txt: '' }, CLIP_KEY = 'k-rhino-clipboard';
+function clipPut(objs) { const txt = '[' + objs.map(objJSON).join(',') + ']'; CLIP.txt = txt; try { localStorage.setItem(CLIP_KEY, txt); } catch (e) { /* too big for localStorage: this tab keeps it */ } }
+def('CopyToClipboard', 'copy', '선택한 객체를 클립보드에 복사합니다 (Ctrl+C). 같은 자리에 붙여넣기는 Ctrl+V.', () => {
+  const objs = selObjs(); if (!objs.length) return log('Select objects to copy first.'); clipPut(objs); log(`${objs.length} object(s) copied to the clipboard.`);
+}, { t: 1, alias: ['copyclip', 'ctrlc'] });
+def('Cut', 'cut', '선택한 객체를 잘라내 클립보드에 넣습니다 (Ctrl+X).', async () => {
+  const objs = await getObjects('Select objects to cut'); clipPut(objs); checkpoint(); removeIds(objs.map(o => o.id)); sync(); updateUI(); log(`${objs.length} object(s) cut to the clipboard.`);
+}, { alias: ['ctrlx'] });
+def('Paste', 'paste', '클립보드의 객체를 원래 위치에 붙여넣습니다 (Ctrl+V).', () => {
+  let txt = ''; try { txt = localStorage.getItem(CLIP_KEY) || ''; } catch (e) { } if (!txt) txt = CLIP.txt; if (!txt) return log('The clipboard is empty.');
+  let arr; try { arr = JSON.parse(txt); } catch (e) { return log('The clipboard content could not be read.'); }
+  checkpoint(); S.sel.clear();
+  for (const raw of arr) { const n = migrate(raw); delete n.id; const lay = S.layers.some(l => l.id === n.layer) ? n.layer : undefined; addObj(n, lay); S.sel.add(n.id); }
+  sync(); updateGumball(); updateUI(); redraw(); log(`Pasted ${arr.length} object(s) in place (selected — drag or use the Gumball to place them).`);
+}, { alias: ['ctrlv'] });
+function nudge(dir, big) {   // Rhino: Alt+arrow keys move the selection by a step on the construction plane
+  const ids = [...S.sel].filter(id => getObj(id)); if (!ids.length) return; const P = cplane(activeView()), step = (S.grid.spacing || 1) * (big ? 10 : 1);
+  const d = { ArrowLeft: P.u.clone().negate(), ArrowRight: P.u.clone(), ArrowUp: P.v.clone(), ArrowDown: P.v.clone().negate(), PageUp: P.n.clone(), PageDown: P.n.clone().negate() }[dir]; if (!d) return;
+  d.multiplyScalar(step); applyXform(ids, new THREE.Matrix4().makeTranslation(d.x, d.y, d.z)); updateGumball(); redraw();
+}
 def('Delete', 'delete', '선택한 객체를 삭제합니다.', async () => { const objs = await getObjects('Select objects to delete'); checkpoint(); removeIds(objs.map(o => o.id)); sync(); updateUI(); log(`${objs.length} object(s) deleted.`); }, { alias: ['del'] });
 def('Join', 'join', '끝점이 맞닿은 커브들을 하나로 결합합니다.', async () => {
   const cs = await getObjects('Select curves to join', o => isCurve(o) && !o.closed, { min: 2 });
@@ -3712,6 +3805,232 @@ def('Import', 'import', 'STEP / OBJ / STL / GLB 파일을 가져옵니다.', () 
 const CMDLIST = Object.keys(CMD).sort();
 
 /* =========================================================
+   MORE RHINO ESSENTIALS — organisation (Group, Isolate), transforms (Orient, Rotate3D, Scale2D),
+   curve tools (Extend, ChamferCrv, BlendCrv, Divide, ProjectToCPlane), sections (Section, Contour),
+   surface tools (OffsetSrf, EdgeSrf, Flip)
+   ========================================================= */
+
+/* ---------- Group / Ungroup: picking one member selects the whole group (Rhino) ---------- */
+function groupMates(ids) {
+  const g = new Set(); for (const id of ids) { const o = getObj(id); if (o && o.group) g.add(o.group); }
+  if (!g.size) return ids; const out = new Set(ids); for (const o of S.objs) if (o.group && g.has(o.group) && isVisible(o) && !isLocked(o)) out.add(o.id); return [...out];
+}
+def('Group', 'group', '선택한 객체를 그룹으로 묶습니다. 하나를 클릭하면 그룹 전체가 선택됩니다.', async () => {
+  const objs = await getObjects('Select objects to group', () => true, { min: 2 }); const gid = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  checkpoint(); objs.forEach(o => patchObj(o, { group: gid })); S.sel.clear(); objs.forEach(o => S.sel.add(o.id)); sync(); updateUI(); log(`Grouped ${objs.length} objects.`);
+}, { alias: ['grp'] });
+def('Ungroup', 'ungroup', '선택한 객체의 그룹을 해제합니다.', async () => {
+  const picked = await getObjects('Select groups to ungroup', o => !!o.group), objs = groupMates(picked.map(o => o.id)).map(getObj).filter(Boolean); checkpoint(); objs.forEach(o => { const n = { ...o }; delete n.group; replaceObj(o, n); }); sync(); updateUI(); log(`Ungrouped ${objs.length} objects.`);
+});
+
+/* ---------- Isolate / Unisolate ---------- */
+def('Isolate', 'isolate', '선택한 객체만 남기고 나머지를 숨깁니다. Unisolate로 되돌립니다.', async () => {
+  const objs = await getObjects('Select objects to isolate'); const keep = new Set(objs.map(o => o.id)); checkpoint(); let n = 0;
+  for (const o of S.objs.slice()) if (!keep.has(o.id) && !o.hidden) { patchObj(o, { hidden: true, isoHidden: true }); n++; }
+  S.sel.clear(); sync(); updateUI(); log(`${n} object(s) hidden. Unisolate shows them again.`);
+});
+def('Unisolate', 'unisolate', 'Isolate로 숨긴 객체를 다시 보이게 합니다.', () => {
+  const hid = S.objs.filter(o => o.isoHidden); if (!hid.length) return log('Nothing is isolated.'); checkpoint();
+  hid.forEach(o => { const n = { ...o, hidden: false }; delete n.isoHidden; replaceObj(o, n); }); sync(); updateUI(); log(`${hid.length} object(s) shown.`);
+});
+
+/* ---------- Orient (2 points): move + rotate (+ optional uniform scale) from two reference points to two target points ---------- */
+let orientScale = false, orientCopy = false;
+function orientM(a1, a2, b1, b2, scale) {
+  const da = a2.clone().sub(a1), db = b2.clone().sub(b1); if (da.length() < 1e-12 || db.length() < 1e-12) return new THREE.Matrix4().makeTranslation(b1.x - a1.x, b1.y - a1.y, b1.z - a1.z);
+  const q = new THREE.Quaternion().setFromUnitVectors(da.clone().normalize(), db.clone().normalize()), s = scale ? db.length() / da.length() : 1;
+  return new THREE.Matrix4().makeTranslation(b1.x, b1.y, b1.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeScale(s, s, s)).multiply(new THREE.Matrix4().makeTranslation(-a1.x, -a1.y, -a1.z));
+}
+def('Orient', 'orient', '두 기준점을 두 목표점에 맞춰 이동·회전합니다 (Scale=Yes면 크기도 맞춤). 부품을 다른 위치/방향에 정렬할 때 씁니다.', async () => {
+  const objs = await getObjects('Select objects to orient');
+  let a1; for (;;) { const r = await getPoint(`Reference point 1 ( Copy=${orientCopy ? 'Yes' : 'No'} Scale=${orientScale ? 'Yes' : 'No'} )`, xopt(objs, { options: [`Copy=${orientCopy ? 'Yes' : 'No'}`, `Scale=${orientScale ? 'Yes' : 'No'}`] }));
+    if (r && r.option) { if (/^copy/i.test(r.option)) orientCopy = !orientCopy; else orientScale = !orientScale; continue; } a1 = r; break; }
+  const a2 = await getPoint('Reference point 2', xopt(objs, { base: a1 }));
+  const b1 = await getPoint('Target point 1', xopt(objs, { xform: p => orientM(a1, a2, p, p.clone().add(a2.clone().sub(a1)), false) }));
+  const b2 = await getPoint('Target point 2', xopt(objs, { base: b1, xform: p => orientM(a1, a2, b1, p, orientScale) }));
+  const ids = applyXform(objs.map(o => o.id), orientM(a1, a2, b1, b2, orientScale), orientCopy); if (ids.length) log(`Oriented ${ids.length} object(s).`);
+}, { alias: ['orient2pt'] });
+
+/* ---------- Rotate3D: around any axis ---------- */
+def('Rotate3D', 'rotate3d', '임의의 축(두 점)을 중심으로 객체를 회전합니다.', async () => {
+  const objs = await getObjects('Select objects to rotate'); const s = await getPoint('Start of rotation axis', xopt(objs));
+  const e = await getPoint('End of rotation axis', xopt(objs, { base: s })); const ax = e.clone().sub(s); if (ax.length() < 1e-9) throw Object.assign(new Error('The rotation axis has no length.'), { user: true }); ax.normalize();
+  const R = a => aroundM(s, new THREE.Matrix4().makeRotationAxis(ax, a));
+  const r = await getPoint('Angle (degrees) or point to rotate to', xopt(objs, { base: s, numberResolves: true }));
+  let ang; if (typeof r === 'number') ang = r * DEG; else {
+    const perp = p => { const d = p.clone().sub(s); return d.sub(ax.clone().multiplyScalar(d.dot(ax))); };
+    const v1 = perp(r); if (v1.length() < 1e-9) throw Object.assign(new Error('Pick a point away from the axis.'), { user: true });
+    const r2 = await getPoint('Second reference point', xopt(objs, { base: s, numberResolves: true, xform: p => R(angIn(v1, perp(p), ax)), tip: p => fmt(angIn(v1, perp(p), ax) / DEG, 2) + '°' }));
+    ang = typeof r2 === 'number' ? r2 * DEG : angIn(v1, perp(r2), ax);
+  }
+  applyXform(objs.map(o => o.id), R(ang)); log(`Rotated ${fmt(ang / DEG, 3)}° about the axis.`);
+}, { alias: ['ro3'] });
+
+/* ---------- Scale2D: scale in the construction plane only ---------- */
+def('Scale2D', 'scale2d', '작업평면 안의 두 방향으로만 스케일합니다 (높이는 그대로).', async () => {
+  const objs = await getObjects('Select objects to scale'); const P = P_(), c = await getPoint('Origin point', xopt(objs));
+  const M = k => { const m = new THREE.Matrix4().identity(), e = m.elements; for (const a of [P.u, P.v]) { const A = [a.x, a.y, a.z]; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) e[j * 4 + i] += (k - 1) * A[i] * A[j]; } return aroundM(c, m); };
+  const r1 = await getPoint('Scale factor or first reference point', xopt(objs, { base: c, numberResolves: true })); let k;
+  if (typeof r1 === 'number') k = r1; else { const d1 = c.distanceTo(r1); if (d1 < 1e-9) return; const r2 = await getPoint('Second reference point', xopt(objs, { base: c, numberResolves: true, xform: p => M(c.distanceTo(p) / d1), tip: p => '×' + fmt(c.distanceTo(p) / d1, 3) })); k = typeof r2 === 'number' ? r2 : c.distanceTo(r2) / d1; }
+  if (!(k > 1e-9)) throw Object.assign(new Error('Scale factor must be greater than 0.'), { user: true });
+  const ids = applyXform(objs.map(o => o.id), M(k)); if (ids.length) log(`Scaled ${ids.length} object(s) ×${fmt(k, 4)} in the construction plane.`);
+});
+
+/* ---------- curve helpers: dense points, ends and tangents of any curve ---------- */
+function crvDense(o) { const P = curvePts(o).map(p => p.clone()); if (o.closed && P.length > 2 && P[0].distanceTo(P[P.length - 1]) > 1e-9) P.push(P[0].clone()); return P; }
+function crvEnd(o, atEnd) {   // end point and outward tangent (pointing away from the curve)
+  const P = crvDense(o), n = P.length; const p = atEnd ? P[n - 1] : P[0];
+  let k = 1; while (k < n - 1 && (atEnd ? P[n - 1 - k] : P[k]).distanceTo(p) < 1e-9) k++;
+  const q = atEnd ? P[n - 1 - k] : P[k]; return { p: p.clone(), t: p.clone().sub(q).normalize() };
+}
+function crvCurvatureAtEnd(o, atEnd) {   // curvature vector (2nd derivative of arc length) from three dense samples
+  const P = crvDense(o), n = P.length; if (n < 3) return V();
+  const a = atEnd ? P[n - 1] : P[0], b = atEnd ? P[n - 2] : P[1], c = atEnd ? P[n - 3] : P[2];
+  const ab = a.distanceTo(b), bc = b.distanceTo(c); if (ab < 1e-12 || bc < 1e-12) return V();
+  const t1 = a.clone().sub(b).divideScalar(ab), t2 = b.clone().sub(c).divideScalar(bc); return t1.sub(t2).divideScalar((ab + bc) / 2);
+}
+const pickEnd = (o, p) => { const P = crvDense(o); return P[0].distanceTo(p) > P[P.length - 1].distanceTo(p); };   // true = the end nearer p is the last point
+
+/* ---------- Extend: lengthen a curve at the picked end, straight along its tangent ---------- */
+def('Extend', 'extend', '커브의 클릭한 쪽 끝을 접선 방향 직선으로 연장합니다 (길이 입력 또는 끝점 지정).', async () => {
+  const r = await request({ type: 'pickpt', prompt: 'Select curve to extend (near the end to extend)', filter: o => isCurve(o) && !o.closed });
+  const o = r.o, atEnd = pickEnd(o, r.p), E = crvEnd(o, atEnd);
+  const q = await getPoint('End of extension (or type a length)', { base: E.p, numberResolves: true, preview: p => [[E.p, E.p.clone().addScaledVector(E.t, Math.max(0, p.clone().sub(E.p).dot(E.t)))]], tip: p => 'L ' + fmt(Math.max(0, p.clone().sub(E.p).dot(E.t)), 3) });
+  const L = typeof q === 'number' ? q : Math.max(0, q.clone().sub(E.p).dot(E.t)); if (!(L > 1e-9)) throw Object.assign(new Error('The extension length must be greater than 0.'), { user: true });
+  const tip = E.p.clone().addScaledVector(E.t, L); let n;
+  if (o.kind === 'poly') { const P = o.pts.map(A2V); const last = atEnd ? P.length - 1 : 0, prev = atEnd ? P.length - 2 : 1;
+    const straight = P.length >= 2 && P[last].clone().sub(P[prev]).normalize().dot(E.t) > 1 - 1e-9; if (straight) P[last] = tip; else atEnd ? P.push(tip) : P.unshift(tip); n = { ...o, pts: P.map(V2A) }; }
+  else { await needFull('Extend'); const line = mkCurve('poly', atEnd ? [E.p, tip] : [tip, E.p]); const w = new OC.BRepBuilderAPI_MakeWire(); const es = [...explore(curveToWire(o), 'TopAbs_EDGE'), ...explore(curveToWire(line), 'TopAbs_EDGE')].map(e => OC.TopoDS.Edge(e)); (atEnd ? es : [es[es.length - 1], ...es.slice(0, -1)]).forEach(e => w.Add(e)); if (!w.IsDone()) throw Object.assign(new Error('Could not join the extension to the curve.'), { user: true }); n = mkOccCurve(w.Wire(), { name: o.name, layer: o.layer, color: o.color }); }
+  checkpoint(); replaceObj(o, n); sync(); updateUI(); log(`Extended by ${fmt(L, 3)}.`);
+}, { alias: ['extendcrv'] });
+
+/* ---------- ChamferCrv: straight corner cut between two lines / polyline legs ---------- */
+let chD1 = 1, chD2 = 1;
+def('ChamferCrv', 'chamfercrv', '두 직선/폴리라인의 모서리를 직선으로 모따기합니다 (거리1·거리2).', async () => {
+  let a;
+  for (;;) { const r = await request({ type: 'pickpt', prompt: `Select first curve to chamfer ( Distance1=${chD1} Distance2=${chD2} )`, filter: isCurve, options: ['Distance1', 'Distance2'], numOption: 'Distance1' });
+    if (r && r.option === 'Distance1') { chD1 = await optNum(r, 'First chamfer distance', chD1); if (r.value != null) chD2 = chD1; continue; } if (r && r.option === 'Distance2') { chD2 = await optNum(r, 'Second chamfer distance', chD2); continue; } a = r; break; }
+  const b = await request({ type: 'pickpt', prompt: 'Select second curve to chamfer', filter: isCurve });
+  const s1 = lineOfPick(a.o, a.p), s2 = lineOfPick(b.o, b.p); if (!s1 || !s2) return log('ChamferCrv works on lines and polylines.');
+  const d1 = s1.b.clone().sub(s1.a).normalize(), d2 = s2.b.clone().sub(s2.a).normalize(); const I = lineIntersect(s1.a, d1, s2.a, d2); if (!I) return log('Curves are parallel or not coplanar.');
+  const k1 = a.p.clone().sub(I).dot(d1) >= 0 ? d1 : d1.clone().negate(), k2 = b.p.clone().sub(I).dot(d2) >= 0 ? d2 : d2.clone().negate();
+  const T1 = I.clone().addScaledVector(k1, chD1), T2 = I.clone().addScaledVector(k2, chD2), seg = mkCurve('poly', [T1, T2]);
+  checkpoint();
+  if (a.o.id === b.o.id) { replaceObj(a.o, trimPolyAt(a.o, s1, T1, true, I)); addObj(seg, a.o.layer); }
+  else { replaceObj(a.o, trimPolyAt(a.o, s1, T1, true, I)); replaceObj(b.o, trimPolyAt(b.o, s2, T2, true, I)); addObj(seg, a.o.layer); }
+  sync(); updateUI(); log(`Chamfer ${chD1} × ${chD2}.`);
+}, { alias: ['chamfer'] });
+
+/* ---------- BlendCrv: smooth bridge between two curve ends (Tangency = cubic, Curvature = quintic) ---------- */
+let blendG2 = true, blendBulge = 1;
+def('BlendCrv', 'blendcrv', '두 커브의 끝을 부드러운 곡선으로 잇습니다 (Continuity=Curvature/Tangency, Bulge).', async () => {
+  let a;
+  for (;;) { const r = await request({ type: 'pickpt', prompt: `Select first curve near its end ( Continuity=${blendG2 ? 'Curvature' : 'Tangency'} Bulge=${blendBulge} )`, filter: o => isCurve(o) && !o.closed, options: ['Continuity', 'Bulge'], numOption: 'Bulge' });
+    if (r && r.option === 'Continuity') { blendG2 = !blendG2; continue; } if (r && r.option === 'Bulge') { blendBulge = await optNum(r, 'Bulge', blendBulge); continue; } a = r; break; }
+  const b = await request({ type: 'pickpt', prompt: 'Select second curve near its end', filter: o => isCurve(o) && !o.closed });
+  const A = crvEnd(a.o, pickEnd(a.o, a.p)), B = crvEnd(b.o, pickEnd(b.o, b.p)), L = A.p.distanceTo(B.p); if (L < 1e-9) return log('The two ends already touch.');
+  let pts, deg;
+  if (!blendG2) { const h = L / 3 * blendBulge; pts = [A.p, A.p.clone().addScaledVector(A.t, h), B.p.clone().addScaledVector(B.t, h), B.p]; deg = 3; }
+  else {   // quintic Bézier: positions, unit tangents (scaled) and curvature vectors matched at both ends
+    const h = L / 5 * blendBulge, kA = crvCurvatureAtEnd(a.o, pickEnd(a.o, a.p)), kB = crvCurvatureAtEnd(b.o, pickEnd(b.o, b.p)), s = 5 * h, c2 = (s * s) / 20;
+    const P0 = A.p, P1 = A.p.clone().addScaledVector(A.t, h), P2 = P1.clone().addScaledVector(A.t, h).addScaledVector(kA, c2);
+    const P5 = B.p, P4 = B.p.clone().addScaledVector(B.t, h), P3 = P4.clone().addScaledVector(B.t, h).addScaledVector(kB, c2); pts = [P0, P1, P2, P3, P4, P5]; deg = 5;
+  }
+  commitAdd(mkCurve('nurbs', pts, false, { deg }), `Blend curve (${blendG2 ? 'curvature' : 'tangency'}).`);
+}, { alias: ['blend'] });
+
+/* ---------- Divide: points at equal arc length ---------- */
+let divMode = 'Number', divN = 10, divL = 5;
+def('Divide', 'divide', '커브를 같은 길이로 나누어 분할점(점 객체)을 만듭니다 (개수 또는 길이).', async () => {
+  const cs = await getObjects('Select curves to divide', isCurve);
+  for (;;) { const r = await getNumber(divMode === 'Number' ? `Number of segments ( Mode=Number )` : `Segment length ( Mode=Length )`, divMode === 'Number' ? divN : divL, { options: ['Mode'] });
+    if (r && r.option) { divMode = divMode === 'Number' ? 'Length' : 'Number'; continue; } if (divMode === 'Number') divN = Math.max(1, Math.round(r)); else divL = Math.abs(r) || divL; break; }
+  const out = [];
+  for (const o of cs) { const P = crvDense(o), Lt = polyLen(P); const n = divMode === 'Number' ? divN : Math.max(1, Math.floor(Lt / divL + 1e-9));
+    const step = divMode === 'Number' ? 1 / n : divL / Lt; for (let i = 0; i <= n; i++) { const f = Math.min(1, i * step); if (o.closed && i === n && divMode === 'Number') break; out.push(mkPoint(pointAtLen(P, f))); } }
+  commitAdd(out, `${out.length} point(s).`);
+}, { alias: ['div'] });
+
+/* ---------- ProjectToCPlane: flatten curves and points onto the construction plane ---------- */
+def('ProjectToCPlane', 'projectcplane', '커브·점을 작업평면 위로 평평하게 투영합니다.', async () => {
+  const objs = await getObjects('Select curves or points to flatten', o => isCurve(o) || o.type === 'point'); const P = P_(), n = P.n.clone(), o0 = P.o || V();
+  const M = new THREE.Matrix4().makeTranslation(o0.x, o0.y, o0.z).multiply(new THREE.Matrix4().set(1 - n.x * n.x, -n.x * n.y, -n.x * n.z, 0, -n.y * n.x, 1 - n.y * n.y, -n.y * n.z, 0, -n.z * n.x, -n.z * n.y, 1 - n.z * n.z, 0, 0, 0, 0, 1)).multiply(new THREE.Matrix4().makeTranslation(-o0.x, -o0.y, -o0.z));
+  checkpoint(); let k = 0;
+  for (const o of objs) { try { if (o.type === 'point') replaceObj(o, { ...o, p: V2A(A2V(o.p).applyMatrix4(M)) }); else if (o.kind === 'occ') { const P2 = crvDense(o).map(p => p.applyMatrix4(M)); replaceObj(o, mkCurve('nurbs', P2.length > 60 ? resample(P2, 60) : P2, false, { name: o.name, layer: o.layer, color: o.color, deg: 3 })); } else { const nn = { ...o, pts: o.pts.map(q => V2A(A2V(q).applyMatrix4(M))) }; delete nn.con; delete nn.segs; replaceObj(o, nn); } k++; } catch (e) { log(`Could not flatten ${typeName(o)}: ${e.message}`); } }
+  sync(); updateUI(); log(`${k} object(s) flattened onto the construction plane.`);
+});
+
+/* ---------- Section / Contour: plane cuts through solids and surfaces ---------- */
+function planeFace(origin, normal, size) { const pl = new OC.gp_Pln(gP(origin), gD(normal)); return new OC.BRepBuilderAPI_MakeFace(pl, -size, size, -size, size).Face(); }
+function sectionWith(objs, origin, normal) {
+  const box = new THREE.Box3(); objs.forEach(o => box.union(objBox(o))); const size = box.getSize(V()).length() * 2 + 10, face = mkBrep(planeFace(origin, normal, size)), out = [];
+  for (const o of objs) { try { out.push(...occSection(o, face)); } catch (e) { } } return out;
+}
+def('Section', 'section', '화면에서 그은 선을 지나는 단면(보는 방향으로 자른 면)으로 솔리드·서피스의 단면 커브를 만듭니다.', async () => {
+  await needFull('Section'); const objs = await getObjects('Select objects to section', o => isBrep(o) || isSubD(o));
+  const v = activeView(), dir = cam(v).getWorldDirection(V()).normalize();
+  const a = await getPoint('Start of section line'); const b = await getPoint('End of section line', { base: a });
+  const n = b.clone().sub(a).cross(dir); if (n.length() < 1e-9) throw Object.assign(new Error('Draw the section line across the view, not along it.'), { user: true });
+  await busy(); const out = sectionWith(objs, a, n.normalize()); if (!out.length) return log('The section plane does not cut the objects.'); commitAdd(out, `${out.length} section curve(s).`);
+});
+let contourStep = 5;
+def('Contour', 'contour', '기준점과 방향, 간격으로 평행한 단면 커브들(등고선)을 만듭니다.', async () => {
+  await needFull('Contour'); const objs = await getObjects('Select objects to contour', o => isBrep(o) || isSubD(o));
+  const a = await getPoint('Contour plane base point'); const b = await getPoint('Direction perpendicular to contour planes', { base: a }); const d = b.clone().sub(a); if (d.length() < 1e-9) return; d.normalize();
+  contourStep = Math.abs(await getNumber('Distance between contours', contourStep)) || contourStep;
+  const box = new THREE.Box3(); objs.forEach(o => box.union(objBox(o))); const corners = []; for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) corners.push(V(x, y, z).sub(a).dot(d));
+  const t0 = Math.ceil(Math.min(...corners) / contourStep), t1 = Math.floor(Math.max(...corners) / contourStep); if (t1 - t0 > 500) throw Object.assign(new Error('That spacing makes more than 500 contours — use a larger distance.'), { user: true });
+  await busy(); const out = []; for (let t = t0; t <= t1; t++) out.push(...sectionWith(objs, a.clone().addScaledVector(d, t * contourStep), d));
+  if (!out.length) return log('No contours.'); commitAdd(out, `${out.length} contour curve(s).`);
+});
+
+/* ---------- OffsetSrf: offset surfaces/polysurfaces (optionally as a solid) ---------- */
+let offSrfD = 1, offSrfSolid = false;
+def('OffsetSrf', 'offsetsrf', '서피스·폴리서피스를 일정 거리만큼 오프셋합니다 (Solid=Yes면 두께가 있는 솔리드). 음수면 반대쪽.', async () => {
+  await needFull('OffsetSrf'); const objs = await getObjects('Select surfaces or polysurfaces to offset', isBrep);
+  for (;;) { const r = await getNumber(`Offset distance ( Solid=${offSrfSolid ? 'Yes' : 'No'} )`, offSrfD, { options: [`Solid=${offSrfSolid ? 'Yes' : 'No'}`] }); if (r && r.option) { offSrfSolid = !offSrfSolid; continue; } offSrfD = r; break; }
+  if (!offSrfD) return; await busy(); const out = [];
+  for (const o of objs) {
+    try {
+      let sh;
+      if (offSrfSolid && !o.solid) { const ts = new OC.BRepOffsetAPI_MakeThickSolid(); ts.MakeThickSolidBySimple(shapeOf(o), offSrfD); ts.Build(oP()); sh = ts.Shape(); }   // thicken an open surface into a closed solid
+      else { const mk = new OC.BRepOffsetAPI_MakeOffsetShape(); mk.PerformByJoin(shapeOf(o), offSrfD, 1e-3, OC.BRepOffset_Mode.BRepOffset_Skin, false, false, OC.GeomAbs_JoinType.GeomAbs_Arc, false, oP()); sh = mk.Shape(); }
+      out.push(mkBrep(sh, { sub: offSrfSolid ? 'Offset solid' : 'Offset surface' }));
+    } catch (e) { log(`Could not offset ${typeName(o)} (${occErr(e, 'Offset').message}).`); }
+  }
+  if (out.length) commitAdd(out, `${out.length} offset object(s), distance ${offSrfD}.`);
+}, { alias: ['offsets'] });
+
+/* ---------- EdgeSrf: surface from 2, 3 or 4 boundary curves (Coons patch) ---------- */
+def('EdgeSrf', 'edgesrf', '2~4개의 경계 커브로 둘러싸인 서피스를 만듭니다 (쿤스 패치).', async () => {
+  await needFull('EdgeSrf'); const cs = await getObjects('Select 2, 3 or 4 boundary curves', o => isCurve(o) && !o.closed, { min: 2 }); if (cs.length > 4) throw Object.assign(new Error('Select 2, 3 or 4 curves.'), { user: true });
+  const N = 33, rs = c => resample(crvDense(c), N - 1);
+  let C = cs.map(rs);
+  // order the curves into a loop: each next curve starts where the previous one ends
+  const loop = [C[0]], left = C.slice(1), tol = (() => { const b = new THREE.Box3(); C.flat().forEach(p => b.expandByPoint(p)); return b.getSize(V()).length() * 1e-3; })();
+  while (left.length) { const end = loop[loop.length - 1][N - 1]; let bi = -1, rev = false, bd = Infinity; left.forEach((c, i) => { const d0 = c[0].distanceTo(end), d1 = c[N - 1].distanceTo(end); if (d0 < bd) { bd = d0; bi = i; rev = false; } if (d1 < bd) { bd = d1; bi = i; rev = true; } }); const c = left.splice(bi, 1)[0]; loop.push(rev ? c.slice().reverse() : c); }
+  let bottom, right, top, leftC;
+  if (loop.length === 2) { bottom = loop[0]; top = loop[1].slice().reverse(); right = [bottom[N - 1], top[N - 1]]; leftC = [bottom[0], top[0]]; }
+  else if (loop.length === 3) { bottom = loop[0]; right = loop[1]; top = loop[2].slice().reverse(); leftC = Array.from({ length: N }, () => top[0].clone()); }
+  else { bottom = loop[0]; right = loop[1]; top = loop[2].slice().reverse(); leftC = loop[3].slice().reverse(); const gap = loop[3][N - 1].distanceTo(loop[0][0]); if (gap > tol * 10) log('ⓘ The curves do not quite form a closed loop — the surface follows them as closely as possible.'); }
+  const at = (arr, f) => { if (arr.length === 2) return arr[0].clone().lerp(arr[1], f); const x = f * (arr.length - 1), i = Math.min(arr.length - 2, Math.floor(x)); return arr[i].clone().lerp(arr[i + 1], x - i); };
+  const P00 = bottom[0], P10 = bottom[N - 1], P01 = top[0], P11 = top[N - 1];
+  const arr = new OC.NCollection_Array2_gp_Pnt(1, N, 1, N);
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) { const u = i / (N - 1), w = j / (N - 1);
+    const Lc = at(bottom, u).multiplyScalar(1 - w).add(at(top, u).multiplyScalar(w)), Ld = at(leftC, w).multiplyScalar(1 - u).add(at(right, w).multiplyScalar(u));
+    const B = P00.clone().multiplyScalar((1 - u) * (1 - w)).add(P10.clone().multiplyScalar(u * (1 - w))).add(P01.clone().multiplyScalar((1 - u) * w)).add(P11.clone().multiplyScalar(u * w));
+    arr.SetValue(i + 1, j + 1, gP(Lc.add(Ld).sub(B))); }
+  await busy(); const srf = new OC.GeomAPI_PointsToBSplineSurface(arr, 3, 3, OC.GeomAbs_Shape.GeomAbs_C2, tol * 1e-2).Surface();
+  commitAdd(mkBrep(new OC.BRepBuilderAPI_MakeFace(srf, 1e-7).Face(), { sub: 'Edge surface' }), 'Edge surface created.');
+});
+
+/* ---------- Flip: reverse the normal direction of surfaces ---------- */
+def('Flip', 'flip', '서피스·폴리서피스의 법선(앞뒤) 방향을 뒤집습니다.', async () => {
+  await needFull('Flip'); const objs = await getObjects('Select surfaces or polysurfaces to flip', isBrep); const pairs = objs.map(o => [o, mkBrep(shapeOf(o).Reversed(), { sub: o.sub, name: o.name, color: o.color, mat: o.mat })]);
+  replaceMany(pairs); log(`Flipped ${objs.length} object(s).`);
+}, { alias: ['dir'] });
+
+/* =========================================================
    ICONS (24×24, Rhino-like)
    ========================================================= */
 const K = '#2b2b2b', R = '#d6332a', B = '#2a4a6a', F = '#b9d3ec', F2 = '#dce9f6';
@@ -3747,6 +4066,23 @@ const IC = {
   move: `<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3" stroke="${K}" stroke-width="1.5" fill="none"/>`,
   copy: `<rect x="3" y="3" width="11" height="11" stroke="${K}" stroke-width="1.4" fill="none"/><rect x="10" y="10" width="11" height="11" fill="${F}" stroke="${B}"/>`,
   rotate: `<path d="M19 12a7 7 0 1 1-2.1-5" stroke="${K}" stroke-width="1.6" fill="none"/><path d="M17.5 2.5v4.6h-4.6" stroke="${R}" stroke-width="1.6" fill="none"/>`,
+  group: `<rect x="3" y="3" width="8" height="8" stroke="${K}" fill="${F}"/><circle cx="16" cy="16" r="4.5" stroke="${K}" fill="${F}"/><rect x="1.5" y="1.5" width="21" height="21" rx="2" stroke="${R}" stroke-dasharray="2.5 2" fill="none"/>`,
+  ungroup: `<rect x="3" y="3" width="8" height="8" stroke="${K}" fill="${F}"/><circle cx="16" cy="16" r="4.5" stroke="${K}" fill="${F}"/><path d="M14 4l6 6M20 4l-6 6" stroke="${R}" stroke-width="1.6"/>`,
+  isolate: `<rect x="8" y="8" width="8" height="8" stroke="${K}" fill="${F}"/><rect x="2" y="2" width="5" height="5" stroke="#999" stroke-dasharray="1.5 1.5" fill="none"/><rect x="17" y="17" width="5" height="5" stroke="#999" stroke-dasharray="1.5 1.5" fill="none"/>`,
+  unisolate: `<rect x="8" y="8" width="8" height="8" stroke="${K}" fill="${F}"/><rect x="2" y="2" width="5" height="5" stroke="${K}" fill="none"/><rect x="17" y="17" width="5" height="5" stroke="${K}" fill="none"/>`,
+  orient: `<path d="M3 19l6-6" stroke="#999" stroke-width="1.6"/><circle cx="3" cy="19" r="1.6" fill="#999"/><path d="M12 4l9 4" stroke="${K}" stroke-width="1.8"/><circle cx="12" cy="4" r="1.8" fill="${R}"/><circle cx="21" cy="8" r="1.8" fill="${R}"/><path d="M8 12c2-4 3-5 4-6" stroke="${R}" fill="none" stroke-dasharray="2 1.5"/>`,
+  rotate3d: `<ellipse cx="12" cy="12" rx="8" ry="4" stroke="${K}" fill="none"/><path d="M12 2v20" stroke="${R}" stroke-width="1.6"/><path d="M18 9l2 3-3 1" stroke="${K}" fill="none"/>`,
+  scale2d: `<rect x="3" y="9" width="7" height="7" stroke="#999" stroke-dasharray="2 1.5" fill="none"/><rect x="3" y="5" width="16" height="11" stroke="${K}" fill="${F}"/><path d="M14 9l6-6m-3 0h3v3" stroke="${R}" fill="none"/>`,
+  extend: `<path d="M3 18L13 8" stroke="${K}" stroke-width="2"/><path d="M13 8l7-7" stroke="${R}" stroke-width="2" stroke-dasharray="2.5 2"/>`,
+  chamfercrv: `<path d="M3 21V10l7-7h11" stroke="${K}" stroke-width="2" fill="none"/><path d="M3 10l7-7" stroke="${R}" stroke-width="2.2"/>`,
+  blendcrv: `<path d="M2 18h6" stroke="${K}" stroke-width="2"/><path d="M16 6h6" stroke="${K}" stroke-width="2"/><path d="M8 18c5 0 3-12 8-12" stroke="${R}" stroke-width="2" fill="none"/>`,
+  divide: `<path d="M3 17c4-10 14-10 18 0" stroke="${K}" stroke-width="1.8" fill="none"/><circle cx="3" cy="17" r="1.8" fill="${R}"/><circle cx="7.5" cy="10.5" r="1.8" fill="${R}"/><circle cx="12" cy="9.5" r="1.8" fill="${R}"/><circle cx="16.5" cy="10.5" r="1.8" fill="${R}"/><circle cx="21" cy="17" r="1.8" fill="${R}"/>`,
+  projectcplane: `<path d="M5 4c4 6 10 0 14 6" stroke="${K}" stroke-width="1.8" fill="none"/><path d="M2 18l4-3h16l-4 3z" stroke="#999" fill="${F}"/><path d="M5 17c4-2 10 0 14-2" stroke="${R}" stroke-width="1.6" fill="none"/>`,
+  section: `<path d="M4 8l8-5 8 5v8l-8 5-8-5z" stroke="${K}" fill="${F}"/><path d="M2 13l20-2" stroke="${R}" stroke-width="2"/>`,
+  contour: `<path d="M4 8l8-5 8 5v8l-8 5-8-5z" stroke="${K}" fill="${F}"/><path d="M4 10h16M4 13h16M4 16h16" stroke="${R}" stroke-width="1.3"/>`,
+  offsetsrf: `<path d="M3 16c5-6 13-6 18 0" stroke="${K}" stroke-width="2" fill="none"/><path d="M3 11c5-6 13-6 18 0" stroke="${R}" stroke-width="2" fill="none" stroke-dasharray="3 2"/>`,
+  edgesrf: `<path d="M4 6c5-3 11 3 16 0v12c-5 3-11-3-16 0z" stroke="${K}" fill="${F}"/><path d="M4 6v12M20 6v12" stroke="${R}" stroke-width="2"/>`,
+  flip: `<path d="M3 14c5-6 13-6 18 0" stroke="${K}" stroke-width="2" fill="none"/><path d="M12 4v6m-2.5-2.5L12 10l2.5-2.5M12 20v-5m-2.5 2.5L12 15l2.5 2.5" stroke="${R}" stroke-width="1.6" fill="none"/>`,
   stretch: `<rect x="2.5" y="8" width="7" height="8" stroke="#999" stroke-dasharray="2 1.5" fill="none"/><rect x="2.5" y="8" width="14" height="8" stroke="${K}" fill="${F}"/><path d="M15 12h6.5m-2.5-2.5l2.5 2.5-2.5 2.5" stroke="${R}" stroke-width="1.5" fill="none"/>`,
   scale: `<rect x="3" y="11" width="10" height="10" stroke="${K}" fill="${F}"/><rect x="3" y="3" width="18" height="18" stroke="#999" stroke-dasharray="2 1.5" fill="none"/><path d="M11 13l8-8m-5 0h5v5" stroke="${R}" stroke-width="1.5" fill="none"/>`,
   mirror: `<path d="M12 2v20" stroke="${R}" stroke-dasharray="2 1.5"/><path d="M9 6L3 18h6z" fill="${F}" stroke="${B}"/><path d="M15 6l6 12h-6z" stroke="${B}" fill="none"/>`,
@@ -3857,15 +4193,15 @@ IC.kshot = `<circle cx="12" cy="12" r="8.5" fill="#ff8a1e" stroke="#b85a00" stro
    ========================================================= */
 const MENUS = {
   File: ['New', 'Open', 'Save', '-', 'Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL', '-', 'SendToKShot', 'ViewCaptureToFile', '-', 'Demo'],
-  Edit: ['Undo', 'Redo', '-', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Lock', 'Unlock'],
+  Edit: ['Undo', 'Redo', '-', 'Cut', 'CopyToClipboard', 'Paste', 'Delete', '-', 'SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast', '-', 'Join', 'Explode', '-', 'PointsOn', 'PointsOff', 'Rebuild', '-', 'Hide', 'Show', 'Isolate', 'Unisolate', 'Lock', 'Unlock', '-', 'Group', 'Ungroup'],
   View: ['ZoomExtents', 'ZoomExtentsAll', 'ZoomSelected', '-', '4View', 'MaxViewport', '-', 'Top', 'Front', 'Right', 'Perspective', 'Bottom', 'Back', 'Left', '-', 'Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '-', 'Grid'],
-  Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', '-', 'DupEdge', 'DupBorder', 'Intersect'],
-  Surface: ['Plane', 'PlanarSrf', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '-', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
+  Curve: ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', '-', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '-', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'ProjectToCPlane', '-', 'Section', 'Contour', '-', 'DupEdge', 'DupBorder', 'Intersect'],
+  Surface: ['Plane', 'PlanarSrf', 'EdgeSrf', '-', 'OffsetSrf', 'Flip', '-', 'Extrude', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '-', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   Solid: ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '-', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Pipe', '-', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '-', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces'],
   SubD: ['SubDBox', 'SubDSphere', 'SubDCylinder', '-', 'PointsOn', 'ExtrudeFace', 'Crease', 'RemoveCrease', '-', 'SubDDisplayToggle', 'ToNURBS'],
-  Transform: ['Move', 'Copy', 'Rotate', 'Scale', 'Stretch', 'Mirror', '-', 'Array', 'ArrayPolar'],
+  Transform: ['Move', 'Copy', 'Rotate', 'Rotate3D', 'Scale', 'Scale2D', 'Stretch', 'Mirror', 'Orient', '-', 'Array', 'ArrayPolar', '-', 'ProjectToCPlane'],
   Dimension: ['Dim'],
-  Analyze: ['Distance', 'Length', 'Area', 'Volume', '-', 'BoundingBox', 'What'],
+  Analyze: ['Distance', 'Length', 'Area', 'Volume', '-', 'BoundingBox', 'What', '-', 'Section', 'Contour'],
   Render: ['SendToKShot', '-', 'Rendered', 'ViewCaptureToFile'],
   Panels: ['Properties', 'Layers', 'DisplayPanel', 'Help'],
   Help: ['Help', 'Demo'],
@@ -3876,10 +4212,10 @@ const TABS = {
   'Display': ['Wireframe', 'Shaded', 'Rendered', 'Ghosted', 'XRay', 'Technical', 'Arctic', 'Pen', '|', 'Grid', 'DisplayPanel'],
   'Select': ['SelAll', 'SelNone', 'Invert', 'SelCrv', 'SelSrf', 'SelLast'],
   'Viewport Layout': ['4View', 'MaxViewport', '|', 'Top', 'Front', 'Right', 'Perspective'],
-  'Visibility': ['Hide', 'Show', 'Lock', 'Unlock'],
-  'Transform': ['Move', 'Copy', 'Rotate', 'Scale', 'Stretch', 'Mirror', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
-  'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
-  'Surface Tools': ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '|', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
+  'Visibility': ['Hide', 'Show', 'Isolate', 'Unisolate', 'Lock', 'Unlock', '|', 'Group', 'Ungroup'],
+  'Transform': ['Move', 'Copy', 'Rotate', 'Rotate3D', 'Scale', 'Scale2D', 'Stretch', 'Mirror', 'Orient', '|', 'Array', 'ArrayPolar', '|', 'Gumball'],
+  'Curve Tools': ['Point', 'Line', 'Polyline', 'Curve', 'InterpCrv', 'Circle', 'Circle2Pt', 'Circle3Pt', 'Arc', 'Arc3Pt', 'Ellipse', 'Rectangle', 'Polygon', '|', 'FilletCrv', 'FilletCorners', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Trim', 'Split', 'Join', 'Explode', 'Rebuild', 'Divide', 'PointsOn', 'PointsOff', '|', 'DupEdge', 'DupBorder', 'Intersect'],
+  'Surface Tools': ['Plane', 'PlanarSrf', 'EdgeSrf', 'OffsetSrf', 'Flip', 'ExtrudeCrv', 'ExtrudeSrf', 'ExtrudeFace', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'Pipe', '|', 'Trim', 'Split', 'Join', 'MakeSolid', 'Explode', 'MergeAllFaces'],
   'Solid Tools': ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', '|', 'BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'BooleanSplit', '|', 'FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge', 'Shell', 'Cap', 'MakeSolid', 'MergeAllFaces', '|', 'Volume'],
   'SubD Tools': ['SubDBox', 'SubDSphere', 'SubDCylinder', '|', 'PointsOn', 'PointsOff', 'ExtrudeFace', 'Crease', 'RemoveCrease', '|', 'SubDDisplayToggle', 'ToNURBS'],
   'Mesh Tools': ['Import', 'ExportSTEP', 'ExportOBJ', 'ExportSTL'],
@@ -3894,19 +4230,19 @@ const SIDEBAR = [
   ['Polyline', 'Line'], ['Curve', 'InterpCrv'],
   ['Circle', 'Circle2Pt', 'Circle3Pt'], ['Ellipse'],
   ['Arc', 'Arc3Pt'], ['Rectangle'],
-  ['Polygon'], ['FilletCrv', 'Offset', 'Rebuild'],                                                     // Curve Tools
-  ['Plane', 'PlanarSrf', 'ExtrudeCrv', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3'],               // Surface Creation
+  ['Polygon'], ['FilletCrv', 'ChamferCrv', 'BlendCrv', 'Extend', 'Offset', 'Rebuild', 'Divide'],                                                     // Curve Tools
+  ['Plane', 'PlanarSrf', 'EdgeSrf', 'ExtrudeCrv', 'Revolve', 'Loft', 'Sweep1', 'Sweep2', 'Sweep3', 'OffsetSrf'],               // Surface Creation
   ['Box', 'Sphere', 'Cylinder', 'Cone', 'Torus', 'Pipe', 'ExtrudeSrf'],                                // Solid Creation
   ['BooleanUnion', 'BooleanDifference', 'BooleanIntersection', 'Cap', 'Shell', 'MakeSolid'],           // Solid Tools
   ['FilletEdge', 'VariableFilletEdge', 'ChamferEdge', 'VariableChamferEdge'],                          // Fillet / Chamfer edges
   ['SubDBox', 'SubDSphere', 'ToNURBS'], ['Join'],
   ['Explode'], ['Trim'],
   ['Split'], ['PointsOn'],
-  ['Move', 'Copy', 'Mirror'], ['Rotate'],
-  ['Scale', 'Stretch'], ['Array'],
+  ['Move', 'Copy', 'Mirror', 'Orient'], ['Rotate', 'Rotate3D'],
+  ['Scale', 'Scale2D', 'Stretch'], ['Array'],
   ['Distance', 'Dim'], ['Delete'],
   ['Gumball']];
-const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', Scale: 'Scale', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
+const FLY_GROUP = { Polyline: 'Lines', Curve: 'Curve', Circle: 'Circle', Arc: 'Arc', FilletCrv: 'Curve Tools', Plane: 'Surface Creation', Box: 'Solid Creation', BooleanUnion: 'Solid Tools', Scale: 'Scale', Rotate: 'Rotate', FilletEdge: 'Fillet / Chamfer Edge', SubDBox: 'SubD', Move: 'Transform', Distance: 'Analyze' };
 let FLY_PICK = {}; try { FLY_PICK = JSON.parse(localStorage.getItem('k-rhino-flyout') || '{}') || {}; } catch (e) { }
 const flyShown = g => { const p = FLY_PICK[g[0]]; return p && g.includes(p) && CMD[p] ? p : g[0]; };
 const sideBtn = (g, gi) => { const c = flyShown(g); if (g.length === 1) return btn(c); return `<button class="tb fly" data-c="${c}" data-g="${gi}" title="${c} — ${CMD[c].ko}\n(오른쪽 클릭·길게 누르기·모서리 ▸: ${FLY_GROUP[g[0]] || ''} 도구 ${g.length}개)">${ICON(CMD[c].ic)}<i class="flytri"></i></button>`; };
@@ -4248,7 +4584,9 @@ document.addEventListener('keydown', e => {
   const ctrl = e.ctrlKey || e.metaKey;
   if (e.key === 'Shift') { ptr.shift = true; hoverUpdate(); }
   if (ctrl) {
-    const k = e.key.toLowerCase(); const map = { z: e.shiftKey ? 'Redo' : 'Undo', y: 'Redo', a: 'SelAll', s: 'Save', o: 'Open' };
+    const k = e.key.toLowerCase(); const map = { z: e.shiftKey ? 'Redo' : 'Undo', y: 'Redo', a: 'SelAll', s: 'Save', o: 'Open', c: 'CopyToClipboard', x: 'Cut', v: 'Paste' };
+    if ('cxv'.includes(k) && k.length === 1 && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;   // text fields keep their own copy/cut/paste
+    if (k === 'x' && !S.sel.size) return;
     if (map[k] && !(t === cmdInput && cmdInput.value && k === 'a')) { e.preventDefault(); runCommand(map[k]); } return;
   }
   const fk = { F1: 'Help', F3: 'Osnap', F7: 'Grid', F8: 'Ortho', F9: 'Snap', F10: 'PointsOn' }[e.key];
@@ -4262,6 +4600,7 @@ document.addEventListener('keydown', e => {
   if (fk) { e.preventDefault(); runCommand(fk); return; }
   if (t === cmdInput) return;
   if (e.key === 'Escape') { e.preventDefault(); escape(); return; }
+  if (e.altKey && !S.req && S.sel.size && /^(Arrow(Left|Right|Up|Down)|Page(Up|Down))$/.test(e.key)) { e.preventDefault(); nudge(e.key, e.shiftKey); return; }
   if ((e.key === 'Delete' || e.key === 'Backspace') && !S.req) { e.preventDefault(); if (S.sel.size) runCommand('Delete'); return; }
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (cmdInput.value.trim()) submitCmdLine(); else handleText(''); return; }
   let ch = e.key.length === 1 ? e.key : null;
