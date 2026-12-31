@@ -645,13 +645,63 @@ function xformOcc(o, m) {
    geometry allows it (lines; circles/ellipses as rational arcs, which affine maps keep exact) and otherwise re-fitted
    from dense samples; planar faces are rebuilt from their mapped wires (exact); curved faces get a B-spline surface
    fitted to the mapped surface and are trimmed by the mapped edges; the faces are sewn back into a shell/solid. */
+/* Stretch / non-uniform scale of a B-rep: rebuild every face on mapped geometry. Two strategies, the first whose result
+   passes the checks (all faces back, volume × det) wins: exact NURBS control-point mapping, then fitted surfaces. */
 function occAffine(o, M) {
+  let err = null;
+  // exact first, held to 1 % on the kernel's volume (its integral alone is off by ~0.3 % on rational faces) and 1 % on
+  // the mesh volume; then fitted surfaces; then exact again at the 2 % limit
+  for (const [mode, tol] of o.type === 'curve' ? [['exact', .02]] : [['exact', .01], ['fit', .02], ['exact', .02]]) { try { return occScoped(() => occAffine1(o, M, mode, tol)); } catch (e) { err = e; if (!e.user) console.warn('affine', mode, e); } }
+  throw err;
+}
+/* run fn and free the kernel's working objects it made (adaptors, distance and projection tools, builders, property
+   accumulators) — they are never deleted otherwise, and a few dozen rebuilds of a filleted solid used to exhaust the
+   kernel's memory. Only value-type helpers are tracked: shapes and geometry handles they hand back are copies. */
+const OCC_TEMP = ['BRepAdaptor_Curve', 'BRepAdaptor_Surface', 'BRepExtrema_DistShapeShape', 'BRepBuilderAPI_MakeVertex', 'GeomAPI_ProjectPointOnSurf', 'GProp_GProps',
+  'ShapeFix_Face', 'ShapeFix_Solid', 'BRepBuilderAPI_MakeFace', 'BRepBuilderAPI_MakeEdge', 'BRepBuilderAPI_MakeWire', 'BRepBuilderAPI_Sewing', 'BRepBuilderAPI_MakeSolid',
+  'BRepPrimAPI_MakePrism', 'BRepOffsetAPI_ThruSections', 'TopExp_Explorer', 'Bnd_Box', 'gp_Pnt', 'gp_Vec', 'gp_Dir'];
+let occScopeDepth = 0;
+function occScoped(fn) {
+  if (occScopeDepth) return fn();
+  const made = [], saved = {};
+  for (const k of OCC_TEMP) { const C = OC[k]; if (typeof C !== 'function') continue; saved[k] = C;
+    const W = function (...a) { const x = new C(...a); made.push(x); return x; }; W.prototype = C.prototype; Object.setPrototypeOf(W, C); OC[k] = W; }
+  occScopeDepth++;
+  try { return fn(); }
+  finally { occScopeDepth--; for (const k in saved) OC[k] = saved[k]; for (const x of made) { try { if (!x.isDeleted || !x.isDeleted()) x.delete(); } catch (e) { } } }
+}
+function occAffine1(o, M, mode, vtol = .02) {
   const lin = new THREE.Matrix3().setFromMatrix4(M), mp = v => v.clone().applyMatrix4(M), sh = shapeOf(o);
   const Z = shapeSize(sh).size || 1, done = [];   // [original edge, mapped edge]
+  // an affine map moves a NURBS exactly by moving its control points (weights and knots stay), so any curve or bounded
+  // surface converted to NURBS maps with no approximation at all; checked against mapped points of the original
+  const onShape = (p, shp) => { const ex = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(p)).Vertex(), shp); return ex.NbSolution() ? ex.Value() : Infinity; };
+  // every mapped edge ends exactly on its mapped vertices, so edges that share a vertex in the original share it exactly
+  // here too (the kernel's own vertices can be a few 1e-5 off an edge's ends — fillet and loft edges — which breaks wires)
+  const vEnds = (E, a0, a1) => { const vs = explore(E, 'TopAbs_VERTEX').map(v => mp(p2V(OC.BRep_Tool.Pnt(OC.TopoDS.Vertex(v)))));
+    if (!vs.length) return [a0, a1]; const near = p => vs.reduce((b, q) => q.distanceTo(p) < b.distanceTo(p) ? q : b, vs[0]); return [near(a0), near(a1)]; };
+  const exactEdge = (E, ad, f, l) => { if (mode === 'fit') return null; try {
+    const r = OC.BRep_Tool.Curve(E, 0, 0), C = r.returnValue; if (!C) return null;
+    const bs = OC.GeomConvert.CurveToBSplineCurve(new OC.Geom_TrimmedCurve(C, r.First, r.Last, true, true), OC.Convert_ParameterisationType.Convert_TgtThetaOver2);
+    for (let i = 1; i <= bs.NbPoles(); i++) bs.SetPole(i, gP(mp(p2V(bs.Pole(i)))));
+    const tol = Math.max(Z * 1e-6, OC.BRep_Tool.Tolerance(E) * 4);
+    if (!bs.IsPeriodic()) { const s0 = p2V(bs.StartPoint()), s1 = p2V(bs.EndPoint()), [e0, e1] = vEnds(E, s0, s1);
+      if (s0.distanceTo(e0) > tol || s1.distanceTo(e1) > tol) return null; bs.SetPole(1, gP(e0)); bs.SetPole(bs.NbPoles(), gP(e1)); }
+    const ne = new OC.BRepBuilderAPI_MakeEdge(bs).Edge();
+    for (const t of [.27, .5, .81]) if (onShape(mp(p2V(ad.Value(f + (l - f) * t))), ne) > tol) return null;
+    return ne; } catch (e) { return null; } };
+  const exactSurface = F => { if (mode === 'fit') return null; try {
+    const bs = OC.GeomConvert.SurfaceToBSplineSurface(OC.BRep_Tool.Surface(F));
+    for (let i = 1; i <= bs.NbUPoles(); i++) for (let k = 1; k <= bs.NbVPoles(); k++) bs.SetPole(i, k, gP(mp(p2V(bs.Pole(i, k)))));
+    const test = new OC.BRepBuilderAPI_MakeFace(bs, 1e-7).Face(), ad = new OC.BRepAdaptor_Surface(F, true);
+    const u0 = ad.FirstUParameter(), u1 = ad.LastUParameter(), v0 = ad.FirstVParameter(), v1 = ad.LastVParameter();
+    for (const [a, c] of [[.31, .42], [.5, .5], [.77, .64]]) if (onShape(mp(p2V(ad.Value(u0 + (u1 - u0) * a, v0 + (v1 - v0) * c))), test) > Z * 1e-6) return null;
+    return bs; } catch (e) { return null; } };
   const mapEdge = E => {
     for (const [a, b] of done) if (a.IsSame(E)) return b;
     const ad = new OC.BRepAdaptor_Curve(E), f = ad.FirstParameter(), l = ad.LastParameter(), ty = String(ad.GetType()); let ne;
-    if (ty.includes('Line')) ne = new OC.BRepBuilderAPI_MakeEdge(gP(mp(p2V(ad.Value(f)))), gP(mp(p2V(ad.Value(l))))).Edge();
+    if (ty.includes('Line')) { const [e0, e1] = vEnds(E, mp(p2V(ad.Value(f))), mp(p2V(ad.Value(l)))); ne = new OC.BRepBuilderAPI_MakeEdge(gP(e0), gP(e1)).Edge(); }
+    else if ((ne = exactEdge(E, ad, f, l))) { /* exact: the edge's own curve as a NURBS, its control points mapped */ }
     else if (ty.includes('Circle') || ty.includes('Ellipse')) {
       const g = ty.includes('Circle') ? ad.Circle() : ad.Ellipse(), pos = g.Position(), C = p2V(g.Location());
       const dx = pos.XDirection(), dy = pos.YDirection(), X = V(dx.X(), dx.Y(), dx.Z()), Y = V(dy.X(), dy.Y(), dy.Z());
@@ -659,35 +709,57 @@ function occAffine(o, M) {
       const arc = arcNurbs(mp(C), X.multiplyScalar(ra).applyMatrix3(lin), Y.multiplyScalar(rb).applyMatrix3(lin), f, l); arc.closed = false; ne = nurbsEdge(arc);   // clamped (not periodic) even for a full turn
     } else {
       const N = 64, Q = []; for (let i = 0; i <= N; i++) Q.push(mp(p2V(ad.Value(f + (l - f) * i / N))));
+      if (Q[0].distanceTo(Q[N]) > Z * 1e-9) { const [e0, e1] = vEnds(E, Q[0], Q[N]); Q[0] = e0; Q[N] = e1; }
       ne = nurbsEdge(interpCurve(Q, false));
     }
     done.push([E, ne]); return ne;
   };
   // the kernel lists a face's edges in no particular order (an extrusion's side face: vertical, vertical, bottom, top),
   // so chain them end to end ourselves — flipping an edge where needed — before building the wire
-  const ends = e => { const ad = new OC.BRepAdaptor_Curve(e); return [p2V(ad.Value(ad.FirstParameter())), p2V(ad.Value(ad.LastParameter()))]; };
-  const chain = es => {
+  const ends = e => { const ad = new OC.BRepAdaptor_Curve(e), a = p2V(ad.Value(ad.FirstParameter())), b = p2V(ad.Value(ad.LastParameter())); return String(e.Orientation()).includes('REVERSED') ? [b, a] : [a, b]; };
+  const chain = (es, strict) => {
     if (es.length < 2) return es;
     const P = es.map(ends), tol = Math.max(Z * 1e-5, 1e-6), used = new Array(es.length).fill(false), out = [es[0]]; used[0] = true;
     let end = P[0][1];
     for (let n = 1; n < es.length; n++) {
       let best = -1, rev = false, bd = Infinity;
-      for (let j = 0; j < es.length; j++) if (!used[j]) { const d0 = P[j][0].distanceTo(end), d1 = P[j][1].distanceTo(end); if (d0 < bd) { bd = d0; best = j; rev = false; } if (d1 < bd) { bd = d1; best = j; rev = true; } }
+      for (let j = 0; j < es.length; j++) if (!used[j]) { const d0 = P[j][0].distanceTo(end), d1 = strict ? Infinity : P[j][1].distanceTo(end); if (d0 < bd) { bd = d0; best = j; rev = false; } if (d1 < bd) { bd = d1; best = j; rev = true; } }
       if (best < 0 || bd > tol * 100) break;
       used[best] = true; out.push(rev ? OC.TopoDS.Edge(es[best].Reversed()) : es[best]); end = rev ? P[best][0] : P[best][1];
     }
     return out.length === es.length ? out : es;
   };
-  const wireOf = W => { const es = explore(W, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(e => !OC.BRep_Tool.Degenerated(e)).map(mapEdge);
-    return wireFromEdges(chain(es)); };
+  // keep each edge's direction in its wire (a closed circle or a seam has no ends to tell it by); chain by ends only to
+  // put them in order, flipping an edge only as a last resort
+  const wireOf = W => { const es = explore(W, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(e => !OC.BRep_Tool.Degenerated(e))
+      .map(e => { const m = mapEdge(e); return String(e.Orientation()).includes('REVERSED') ? OC.TopoDS.Edge(m.Reversed()) : m; });
+    const strict = chain(es, true); try { return wireFromEdges(strict); } catch (e) { return wireFromEdges(chain(es, false)); } };
   if (o.type === 'curve') {
     const es = explore(sh, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).map(mapEdge);
     return mkOccCurve(es.length === 1 ? es[0] : wireFromEdges(es), { name: o.name, layer: o.layer, color: o.color });
   }
-  const faces = [];
-  for (const F of faceList(o)) {
-    const ad = new OC.BRepAdaptor_Surface(F, true), ty = String(ad.GetType()), outer = OC.BRepTools.OuterWire(F);
-    const inner = explore(F, 'TopAbs_WIRE').map(w => OC.TopoDS.Wire(w)).filter(w => !w.IsSame(outer));
+  const nrmM = new THREE.Matrix3().setFromMatrix4(M).invert().transpose();
+  const faceN = (F, ad) => {   // an oriented normal of the original face, at a point well inside its parameter box
+    const u0 = ad.FirstUParameter(), u1 = ad.LastUParameter(), v0 = ad.FirstVParameter(), v1 = ad.LastVParameter();
+    for (const [a, c] of [[.43, .57], [.31, .29], [.68, .74]]) { const r = srfN(F, u0 + (u1 - u0) * a, v0 + (v1 - v0) * c); if (r) return r; } return null; };
+  const srfN = (F, u, v) => {   // outward normal of a face at (u, v): surface derivatives, flipped for a reversed face
+    const a = new OC.BRepAdaptor_Surface(F, false), P = new OC.gp_Pnt(), Du = new OC.gp_Vec(), Dv = new OC.gp_Vec(); a.D1(u, v, P, Du, Dv);
+    const n = V(Du.X(), Du.Y(), Du.Z()).cross(V(Dv.X(), Dv.Y(), Dv.Z())); if (n.length() < 1e-12) return null;
+    if (String(F.Orientation()).includes('REVERSED')) n.negate(); return { p: p2V(P), n: n.normalize() }; };
+  const faces = [], wants = [];
+  // expected area of every face after the map: the original display triangles, mapped (an affine map takes triangles to
+  // triangles exactly) — used to pick the right trim and to reject a face that came out wrong
+  const expA = (() => { try { const T0 = brepTess(o), P = T0.pos, a = new Array(faceList(o).length).fill(0);
+    for (let t = 0; t < T0.tf.length; t++) { const A = V(P[t * 9], P[t * 9 + 1], P[t * 9 + 2]).applyMatrix4(M), B = V(P[t * 9 + 3], P[t * 9 + 4], P[t * 9 + 5]).applyMatrix4(M), C = V(P[t * 9 + 6], P[t * 9 + 7], P[t * 9 + 8]).applyMatrix4(M); a[T0.tf[t]] += B.sub(A).cross(C.sub(A)).length() / 2; }
+    return a; } catch (e) { return null; } })();
+  const areaOK = (a, i) => a > 1e-9 && (!expA || !expA[i] || Math.abs(a - expA[i]) < .03 * expA[i] + 1e-9);
+  let fi = -1;
+  for (const F of faceList(o)) { fi++;
+    // wires are read from the face taken FORWARD (the face is rebuilt forward and flipped at the end), so a reversed face's
+    // edges are not reversed twice
+    const Ff = OC.TopoDS.Face(F.Oriented(OC.TopAbs_Orientation.TopAbs_FORWARD));
+    const ad = new OC.BRepAdaptor_Surface(F, true), ty = String(ad.GetType()), outer = OC.BRepTools.OuterWire(Ff);
+    const inner = explore(Ff, 'TopAbs_WIRE').map(w => OC.TopoDS.Wire(w)).filter(w => !w.IsSame(outer));
     let nf;
     if (ty.includes('Plane')) {
       const mk = new OC.BRepBuilderAPI_MakeFace(wireOf(outer), true); nf = mk.Face();
@@ -720,35 +792,91 @@ function occAffine(o, M) {
         const want = mp(p2V(ad.Value((u0 + u1) / 2, (v0 + v1) / 2))), ex = new OC.BRepExtrema_DistShapeShape(new OC.BRepBuilderAPI_MakeVertex(gP(want)).Vertex(), exact);
         if (!ex.NbSolution() || ex.Value() > Z * 1e-5) exact = null;
       } catch (e) { console.warn("extrusion affine face", e); exact = null; } }
-      const nu = 33, nv = 33, arr = new OC.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
-      for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) arr.SetValue(i + 1, k + 1, gP(mp(p2V(ad.Value(u0 + (u1 - u0) * i / (nu - 1), v0 + (v1 - v0) * k / (nv - 1))))));
-      const srf = exact ? OC.BRep_Tool.Surface(exact) : new OC.GeomAPI_PointsToBSplineSurface(arr, 3, 3, OC.GeomAbs_Shape.GeomAbs_C2, Z * 1e-6).Surface();
+      // a patch that fills its whole parameter box (a fillet's sphere corner, with a pole) keeps the fitted surface's own
+      // boundary: the exact NURBS of a sphere or torus is parameterised differently, and trimming it by the mapped edges
+      // around a pole picked the wrong side. Trimmed faces use the exact surface.
+      const degen0 = explore(F, 'TopAbs_EDGE').some(e => OC.BRep_Tool.Degenerated(OC.TopoDS.Edge(e)));
+      const natural = degen0 && !inner.length && (() => { try { const g1 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(F, g1, false, false); const bx = new OC.BRepBuilderAPI_MakeFace(OC.BRep_Tool.Surface(F), ad.FirstUParameter(), ad.LastUParameter(), ad.FirstVParameter(), ad.LastVParameter(), 1e-7).Face(); const g2 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(bx, g2, false, false); return Math.abs(g2.Mass() - g1.Mass()) < 1e-4 * Math.max(g1.Mass(), 1e-9); } catch (e) { return false; } })();
+      const exS = exact || natural ? null : exactSurface(F);
+      const fitted = () => { const nu = 33, nv = 33, arr = new OC.NCollection_Array2_gp_Pnt(1, nu, 1, nv);
+        for (let i = 0; i < nu; i++) for (let k = 0; k < nv; k++) arr.SetValue(i + 1, k + 1, gP(mp(p2V(ad.Value(u0 + (u1 - u0) * i / (nu - 1), v0 + (v1 - v0) * k / (nv - 1))))));
+        return new OC.GeomAPI_PointsToBSplineSurface(arr, 3, 3, OC.GeomAbs_Shape.GeomAbs_C2, Z * 1e-6).Surface(); };
+      const srf = exact ? OC.BRep_Tool.Surface(exact) : exS || fitted();
       // a face that covers its whole parameter box keeps the fitted surface's own boundary; a trimmed face gets the mapped trims
       const gp = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(F, gp, false, false); const aF = gp.Mass();
       const box = new OC.BRepBuilderAPI_MakeFace(OC.BRep_Tool.Surface(F), u0, u1, v0, v1, 1e-7).Face(); const gb = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(box, gb, false, false);
       const degen = explore(F, 'TopAbs_EDGE').some(e => OC.BRep_Tool.Degenerated(OC.TopoDS.Edge(e)));
       let trimmed = null;
-      if (!degen) { try {   // trim by the exactly mapped edges so neighbouring faces share them (watertight sewing)
-        const mk = new OC.BRepBuilderAPI_MakeFace(srf, wireOf(outer), true); let t = mk.Face();
-        for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(t); mk2.Add(wireOf(w)); t = mk2.Face(); }
+      // a face trimmed by its mapped wires; if the wires run the wrong way round for the new surface (its area comes out
+      // negative — such a face cannot be meshed and shows as a hole) the same wires are used reversed
+      const trimFace = rev => { const W = w => rev ? OC.TopoDS.Wire(w.Reversed()) : w, ow = W(wireOf(outer));
+        const mk = new OC.BRepBuilderAPI_MakeFace(srf, ow, true); let t = mk.Face();
+        for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(t); mk2.Add(W(wireOf(w))); t = mk2.Face(); }
         const fx = new OC.ShapeFix_Face(t); fx.SetPrecision(Z * 1e-6); fx.Perform(); t = fx.Face();
-        const gt = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(t, gt, false, false); if (gt.Mass() > 1e-9) trimmed = t;
-      } catch (e) { } }
-      if (exact && !inner.length && Math.abs(gb.Mass() - aF) < 1e-4 * Math.max(aF, 1e-9)) nf = exact;   // untrimmed cylinder/cone: the exact face itself
+        const gt = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(t, gt, false, false); return { t, a: gt.Mass() }; };
+      const trimBoth = () => { let r = null; try { r = trimFace(false); } catch (e) { } if (!r || r.a <= 1e-9) { try { const r2 = trimFace(true); if (r2.a > 1e-9) r = r2; } catch (e) { } } return r && r.a > 1e-9 ? r.t : null; };
+      // a face around a closed surface (a fillet band, a cylinder wall) is bounded by two loops joined by a seam edge;
+      // trimming it with the seam in the wire gave faces the mesher could not fill (they showed as holes). It is
+      // trimmed by the loops alone instead, and the kernel adds the seam; every way round of the loops is tried and the
+      // one whose area matches the mapped original is kept
+      const seamE = explore(Ff, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(E => !OC.BRep_Tool.Degenerated(E) && OC.BRep_Tool.IsClosed(E, Ff));
+      const seamTrim = () => {
+        const es = explore(Ff, 'TopAbs_EDGE').map(e => OC.TopoDS.Edge(e)).filter(E => !OC.BRep_Tool.Degenerated(E) && !OC.BRep_Tool.IsClosed(E, Ff))
+          .map(e => { const m = mapEdge(e); return String(e.Orientation()).includes('REVERSED') ? OC.TopoDS.Edge(m.Reversed()) : m; });
+        const loops = [], used = new Array(es.length).fill(false), P = es.map(ends), tol = Math.max(Z * 1e-5, 1e-6) * 100;
+        for (let k = 0; k < es.length; k++) { if (used[k]) continue; used[k] = true; const lp = [es[k]]; const start = P[k][0]; let end = P[k][1];
+          while (end.distanceTo(start) > tol) { let best = -1, bd = tol, rev = false; for (let j = 0; j < es.length; j++) if (!used[j]) { const d0 = P[j][0].distanceTo(end), d1 = P[j][1].distanceTo(end); if (d0 < bd) { bd = d0; best = j; rev = false; } if (d1 < bd) { bd = d1; best = j; rev = true; } }
+            if (best < 0) return null; used[best] = true; lp.push(rev ? OC.TopoDS.Edge(es[best].Reversed()) : es[best]); end = rev ? P[best][0] : P[best][1]; }
+          loops.push(lp); }
+        if (!loops.length || loops.length > 3) return null;
+        const ws = loops.map(l => wireFromEdges(l)); let best = null;
+        for (let mask = 0; mask < (1 << ws.length); mask++) { try {
+          const W = ws.map((w, k) => mask >> k & 1 ? OC.TopoDS.Wire(w.Reversed()) : w);
+          const mk = new OC.BRepBuilderAPI_MakeFace(srf, W[0], true); let t = mk.Face(); for (const w of W.slice(1)) { const mk2 = new OC.BRepBuilderAPI_MakeFace(t); mk2.Add(w); t = mk2.Face(); }
+          const fx = new OC.ShapeFix_Face(t); fx.SetPrecision(Z * 1e-6); fx.Perform(); t = fx.Face();
+          const g = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(t, g, false, false); const a = g.Mass();
+          if (areaOK(a, fi) && (!best || Math.abs(a - (expA ? expA[fi] : a)) < best.d)) best = { t, d: Math.abs(a - (expA ? expA[fi] : a)) };
+        } catch (e) { } }
+        return best ? best.t : null; };
+      if (seamE.length && !inner.length) trimmed = seamTrim();
+      if (!trimmed && (!degen || exS)) { trimmed = trimBoth(); if (trimmed) { const g = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(trimmed, g, false, false); if (!areaOK(g.Mass(), fi)) trimmed = null; } }   // trim by the exactly mapped edges so neighbouring faces share them (watertight sewing)
+      // an untrimmed cylinder/cone may use the exact face itself — but its boundary circles then start at its own seam,
+      // not at the neighbours' vertices (fillet tori), which sewing cannot always match; the first strategy trims it
+      // with the shared mapped edges instead, the second keeps the plain exact face
+      if (exact && !inner.length && Math.abs(gb.Mass() - aF) < 1e-4 * Math.max(aF, 1e-9) && (mode === 'fit' || !trimmed)) nf = exact;
       else if (trimmed) nf = trimmed;
       else if (Math.abs(gb.Mass() - aF) < 1e-4 * Math.max(aF, 1e-9) && !inner.length) nf = new OC.BRepBuilderAPI_MakeFace(srf, 1e-7).Face();
-      else {
-        const mk = new OC.BRepBuilderAPI_MakeFace(srf, wireOf(outer), true); nf = mk.Face();
-        for (const w of inner) { const mk2 = new OC.BRepBuilderAPI_MakeFace(nf); mk2.Add(wireOf(w)); nf = mk2.Face(); }
-        const fx = new OC.ShapeFix_Face(nf); fx.SetPrecision(Z * 1e-6); fx.Perform(); nf = fx.Face();
-      }
+      else { nf = trimBoth(); if (!nf) { const r = trimFace(false); nf = r.t; } }
     }
     if (String(F.Orientation()).includes('REVERSED')) nf = OC.TopoDS.Face(nf.Reversed());
-    faces.push(nf);
+    // a rebuilt surface (a sphere or torus converted to NURBS, a fitted patch) can run the other way round: compare the
+    // face normal with the mapped original normal (inverse-transpose) at the same point and flip the face if they disagree
+    let wantI = null;
+    try { const nA = faceN(F, ad), u = ad.FirstUParameter(), v = ad.FirstVParameter(), du = ad.LastUParameter() - u, dv = ad.LastVParameter() - v;
+      if (nA) { const want = nA.n.applyMatrix3(nrmM); wantI = { p: mp(nA.p), n: want.clone().normalize() }; const pr = new OC.GeomAPI_ProjectPointOnSurf(gP(mp(nA.p)), OC.BRep_Tool.Surface(nf));
+        if (pr.NbPoints()) { const q = pr.LowerDistanceParameters(0, 0), rN = srfN(nf, q.U, q.V), N = rN ? new OC.gp_Vec(rN.n.x, rN.n.y, rN.n.z) : new OC.gp_Vec(want.x, want.y, want.z);
+          if (V(N.X(), N.Y(), N.Z()).dot(want) < 0) nf = OC.TopoDS.Face(nf.Reversed()); } } void u; void du; void dv; } catch (e) { }
+    faces.push(nf); wants.push(wantI);
   }
-  let res; { const sw = new OC.BRepBuilderAPI_Sewing(Z * 1e-4, true, true, true, false); faces.forEach(f => sw.Add(f)); sw.Perform(oP()); res = sw.SewedShape();   // always sew (also a single face: closes its seam)
+  let res, reo = null; { const sw = new OC.BRepBuilderAPI_Sewing(Z * 1e-4, true, true, true, false); faces.forEach(f => sw.Add(f)); sw.Perform(oP()); res = sw.SewedShape();   // always sew (also a single face: closes its seam)
+    // sewing can turn a face over to agree with how its wire runs; re-orient every sewn face by its mapped normal instead
+    // and build the shell from them directly (they share their sewn edges)
+    if (o.solid && faces.length > 1) { try {
+      const tb = new OC.TopoDS_Builder(), shl2 = new OC.TopoDS_Shell(); tb.MakeShell(shl2); let ok = true;
+      faces.forEach((f, i) => { if (!ok) return; let g = sw.Modified(f); if (!g || g.IsNull() || typeStr(g) !== 'FACE') { ok = false; return; } g = OC.TopoDS.Face(g); const w = wants[i];
+        if (w) { const pr = new OC.GeomAPI_ProjectPointOnSurf(gP(w.p), OC.BRep_Tool.Surface(g)); if (pr.NbPoints()) { const q = pr.LowerDistanceParameters(0, 0), rN = srfN(g, q.U, q.V); if (rN && rN.n.dot(w.n) < 0) g = OC.TopoDS.Face(g.Reversed()); } }
+        tb.Add(shl2, g); });
+      if (ok) reo = new OC.BRepBuilderAPI_MakeSolid(shl2).Solid();
+    } catch (e) { reo = null; } }
     if (o.solid && typeStr(res) === 'FACE') { try { const tb = new OC.TopoDS_Builder(), shl = new OC.TopoDS_Shell(); tb.MakeShell(shl); tb.Add(shl, res); res = shl; } catch (e) { } }   // one closed face (sphere): wrap it in a shell
     const shells = explore(res, 'TopAbs_SHELL'); if (o.solid && shells.length === 1) { /* a sphere-like face has degenerate pole edges: its shell is closed though IsClosed may say no */ try { const so = new OC.BRepBuilderAPI_MakeSolid(OC.TopoDS.Shell(shells[0])).Solid(); OC.BRepLib.OrientClosedSolid(so); res = so; } catch (e) { } } }
+  // faces that disagree about which side is outside (a shell sewn from rebuilt faces): let the kernel orient the shell
+  if (o.solid) { const vol = x => { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(x, g, false, false, false); return g.Mass(); };
+    const want = vol(sh) * M.determinant(), shl = explore(res, 'TopAbs_SHELL');
+    const off = x => Math.abs(Math.abs(vol(x)) - Math.abs(want));
+    if (reo && off(res) > 0.02 * Math.abs(want) && off(reo) < off(res)) { if (vol(reo) < 0) reo = OC.TopoDS.Solid(reo.Reversed()); res = reo; }
+    if (shl.length === 1 && Math.abs(Math.abs(vol(res)) - Math.abs(want)) > 0.02 * Math.abs(want)) { try { const sf = new OC.ShapeFix_Solid(); const so = sf.SolidFromShell(OC.TopoDS.Shell(shl[0]));
+      if (Math.abs(Math.abs(vol(so)) - Math.abs(want)) < Math.abs(Math.abs(vol(res)) - Math.abs(want))) res = so; } catch (e) { console.warn('fixsolid', e); } } }
   if (o.solid && typeStr(res) !== 'SOLID') { const t = occMakeSolid([mkBrep(res)]); if (!t.open) res = shapeOf(t.brep); }
   const { b, solid, nf, ...rest } = o; void b; void solid; void nf; const out = mkBrep(res, { ...rest });
   // never hand back damaged geometry: every face must come back, and a solid's volume must scale by |det M|
@@ -758,7 +886,11 @@ function occAffine(o, M) {
     if (!out.solid) bad('result is not closed');
     const vol = sh => { const g = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g, false, false, false); return Math.abs(g.Mass()); };
     const v0 = vol(sh), v1 = vol(shapeOf(out)), want = v0 * Math.abs(M.determinant());
-    if (v0 > 1e-9 && Math.abs(v1 - want) > 0.02 * want) bad(`volume ${fmt(v1, 3)} instead of ${fmt(want, 3)}`);
+    if (v0 > 1e-9 && Math.abs(v1 - want) > vtol * want) bad(`volume ${fmt(v1, 3)} instead of ${fmt(want, 3)}`);
+    // the kernel's volume integral can come out right for a wrongly trimmed face (a fillet band covering too much);
+    // the display mesh's enclosed volume cannot, so it must agree too (its chord error is about 0.1 %)
+    if (v0 > 1e-9) { const P = brepTess(out).pos; let mv = 0; for (let i = 0; i < P.length; i += 9) mv += (P[i] * (P[i + 4] * P[i + 8] - P[i + 5] * P[i + 7]) - P[i + 1] * (P[i + 3] * P[i + 8] - P[i + 5] * P[i + 6]) + P[i + 2] * (P[i + 3] * P[i + 7] - P[i + 4] * P[i + 6])) / 6;
+      if (Math.abs(Math.abs(mv) - want) > Math.max(vtol, .01) * want) bad(`mesh volume ${fmt(Math.abs(mv), 3)} instead of ${fmt(want, 3)}`); }
   }
   return out;
 }
@@ -821,11 +953,11 @@ function brepProps(o) {
   // adaptive integration (relative error 1e-7) — the plain Gauss rule is off by ~1e-4 on rational / swept surfaces
   return memo(o, 'props', () => { const sh = shapeOf(o), g = new OC.GProp_GProps(); let area;
     { const g1 = new OC.GProp_GProps(); OC.BRepGProp.SurfaceProperties(sh, g1, false, false); area = g1.Mass();
-      try { OC.BRepGProp.SurfaceProperties(sh, g, 1e-7, false); const a = g.Mass(); if (isFinite(a) && a > 0 && Math.abs(a - area) <= 5e-3 * Math.max(area, 1e-9)) area = a; } catch (e) { } }
+      try { OC.BRepGProp.SurfaceProperties(sh, g, 1e-7, false); const a = g.Mass(); if (isFinite(a) && a > 0 && Math.abs(a - area) <= 1e-3 * Math.max(area, 1e-9)) area = a; } catch (e) { } }
     let vol = 0;
     if (o.solid) { const g3 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g3, true, false, false); const gauss = Math.abs(g3.Mass()); vol = gauss;
       // adaptive result is more exact, but on some complex B-spline faces it can fail — keep it only when it agrees with Gauss
-      try { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, 1e-7, true, false); const a = Math.abs(g2.Mass()); if (isFinite(a) && a > 0 && Math.abs(a - gauss) <= 5e-3 * Math.max(gauss, 1e-9)) vol = a; } catch (e) { } }
+      try { const g2 = new OC.GProp_GProps(); OC.BRepGProp.VolumeProperties(sh, g2, 1e-7, true, false); const a = Math.abs(g2.Mass()); if (isFinite(a) && a > 0 && Math.abs(a - gauss) <= 1e-3 * Math.max(gauss, 1e-9)) vol = a;   /* on stretched rational faces it can be off by 0.5 % while Gauss and the mesh agree */ } catch (e) { } }
     if (!(vol >= 0) || !isFinite(vol)) vol = 0; return { area, vol }; });
 }
 /* ---------- builders ---------- */
@@ -1910,7 +2042,12 @@ function gumMove(x, y, shift) {
 function gumEnd() {
   const dr = GUM.drag; GUM.drag = null; hideTip(); hideSnap();
   for (const id of dr.ids) { const g = VIS.get(id); if (g) { g.matrixAutoUpdate = true; g.matrix.identity(); g.position.set(0, 0, 0); g.rotation.set(0, 0, 0); g.scale.set(1, 1, 1); } }
-  if (!dr.moved) { runCommand('_GumballValue', { h: dr.h, o: dr.o, ids: dr.ids }); return; }
+  if (!dr.moved) {
+    // a plain click on a gumball handle that lies over another object selects that object — a small part's gumball
+    // covers its neighbours in a perspective view; over empty space or the selected object it opens the value box (Rhino)
+    const hit = dr.v && pickObj(dr.v, dr.sx, dr.sy, null, dr.v.mode !== 'wireframe');
+    if (hit && !dr.ids.includes(hit.id)) { S.sel.clear(); groupMates([hit.id]).forEach(id => S.sel.add(id)); updateGumball(); updateUI(); redraw(); return; }
+    runCommand('_GumballValue', { h: dr.h, o: dr.o, ids: dr.ids }); return; }
   if (dr.M) applyXform(dr.ids, dr.M);
   else updateGumball();
 }
@@ -2006,26 +2143,36 @@ function cursorPoint(v, x, y, req, shift) {
    PICKING
    ========================================================= */
 function pickObj(v, x, y, filter, surf) {
+  // shaded views pick what is actually visible: the nearest surface under the cursor decides how deep a curve, edge or
+  // point may lie and still win — before, any object's wire within 7 px won, even one hidden behind another object
+  // (in a perspective view with parts in front of each other most clicks selected something behind)
+  const shaded = v.mode !== 'wireframe' || surf, sh = shaded ? surfaceHit(v, x, y, filter) : null;
+  const ray = sh ? rayAt(v, x, y) : null, depthOK = P => !sh || P.clone().sub(ray.origin).dot(ray.direction) <= sh.distance + sh.tol;
   let best = null; const R = 7;
   for (const o of S.objs) {
     if (!isVisible(o) || isLocked(o) || (filter && !filter(o))) continue;
     for (const l of objWires(o)) for (let i = 0; i < l.length - 1; i++) {
       const a = project(v, l[i]), b = project(v, l[i + 1]); if (a.z > 1 || b.z > 1) continue;
-      const r = segDist(x, y, a, b); if (r.d < R && (!best || r.d < best.d)) best = { d: r.d, o, z: a.z };
+      // over a surface, another solid's edge only wins when the cursor is right on it (3 px) and it is not hidden;
+      // curves keep the normal pick box
+      const r = segDist(x, y, a, b); if (r.d < (sh && isSurf(o) ? 3 : R) && (!best || r.d < best.d) && (!sh || o === sh.o || depthOK(l[i].clone().lerp(l[i + 1], r.t)))) best = { d: r.d, o, z: a.z };
     }
-    if (o.type === 'point') { const s = project(v, A2V(o.p)); const d = Math.hypot(s.x - x, s.y - y); if (d < R && (!best || d < best.d)) best = { d, o }; }
+    if (o.type === 'point') { const P = A2V(o.p), s = project(v, P); const d = Math.hypot(s.x - x, s.y - y); if (d < R && (!best || d < best.d) && (!sh || depthOK(P))) best = { d, o }; }
   }
   if (best) return best.o;
-  if (v.mode !== 'wireframe' || surf) {
-    const meshes = []; for (const g of VIS.values()) { const o = g.userData.src; if (g.userData.mesh && isVisible(o) && !isLocked(o) && (!filter || filter(o))) meshes.push(g.userData.mesh); }
-    // test only meshes whose bounding box the ray enters, nearest box first, and stop once no closer hit is possible
-    const r = new THREE.Raycaster(); r.ray.copy(rayAt(v, x, y)); const cand = [], tmp = V();
-    for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld), p = r.ray.intersectBox(bb, tmp); if (p) cand.push([bb.containsPoint(r.ray.origin) ? 0 : p.distanceTo(r.ray.origin), m]); }
-    cand.sort((a, b) => a[0] - b[0]); let hit = null;
-    for (const [d, m] of cand) { if (hit && d > hit.distance) break; const h = r.intersectObject(m, false)[0]; if (h && (!hit || h.distance < hit.distance)) hit = h; }
-    if (hit) return getObj(hit.object.userData.id);
-  }
-  return null;
+  return sh ? sh.o : null;
+}
+/* nearest shaded surface under the cursor: { o, distance along the ray, depth tolerance } */
+function surfaceHit(v, x, y, filter) {
+  const meshes = []; for (const g of VIS.values()) { const o = g.userData.src; if (g.userData.mesh && isVisible(o) && !isLocked(o) && (!filter || filter(o))) meshes.push(g.userData.mesh); }
+  if (!meshes.length) return null;
+  // test only meshes whose bounding box the ray enters, nearest box first, and stop once no closer hit is possible
+  const r = new THREE.Raycaster(); r.ray.copy(rayAt(v, x, y)); const cand = [], tmp = V();
+  for (const m of meshes) { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld), p = r.ray.intersectBox(bb, tmp); if (p) cand.push([bb.containsPoint(r.ray.origin) ? 0 : p.distanceTo(r.ray.origin), m, bb]); }
+  cand.sort((a, b) => a[0] - b[0]); let hit = null, size = 1;
+  for (const [d, m, bb] of cand) { if (hit && d > hit.distance) break; const h = r.intersectObject(m, false)[0]; if (h && (!hit || h.distance < hit.distance)) { hit = h; size = bb.getSize(V()).length(); } }
+  if (!hit) return null; const o = getObj(hit.object.userData.id); if (!o) return null;
+  return { o, distance: hit.distance, tol: Math.max(size * 8e-4, hit.distance * 3e-4, 1e-6) };
 }
 function segRectHit(a, b, r) {
   const inside = p => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1; if (inside(a) || inside(b)) return true;
@@ -2531,6 +2678,10 @@ canvas.addEventListener('pointerdown', e => {
   const navMode = e.pointerType === 'touch' && S.nav !== 'select' ? S.nav : null;
   if (e.button === 2 || e.button === 1 || navMode) { ptr.mode = 'nav'; ptr.how = navMode ? (navMode === 'orbit' ? 'rotate' : 'pan') : (e.button === 1 || e.shiftKey) ? 'pan' : (e.ctrlKey ? 'zoom' : 'rotate'); return; }
   if (e.button !== 0) return;
+  // a click on a gumball arrow opens a box for a typed value (Rhino); clicking anywhere in a view closes it unused, and
+  // the click then works as usual (selecting another object) instead of being swallowed by the waiting prompt
+  if (S.cmd === '_GumballValue' && S.req) { const r = S.req; S.req = null; RUN++; S.cmd = null; S.abort = false;
+    safe(() => { clearPreview(); clearXP(r); hideSnap(); setPrompt(); updateGumball(); }, 'gumball value'); r.rej(CANCEL); }
   if (S.req && ['edges', 'faces', 'pickpt'].includes(S.req.type)) { ptr.mode = 'sub'; return; }
   if (!S.req || S.req.type === 'select') {
     const h = !S.req && gumHitTest(v, x, y); if (h) { ptr.mode = 'gum'; gumStart(h, v, x, y); return; }
@@ -4830,7 +4981,7 @@ const firstLayout = new Promise(r => requestAnimationFrame(() => requestAnimatio
   views.forEach(v => updateCam(v)); S.undo = []; S.redo = []; _docDirty = false; updateUI(); redraw();
   AS.ready = true; AS.lastUi = JSON.stringify(uiState()); if (AS.at === 0) { const el = $('st-saved'); if (el) el.textContent = '자동 저장 켜짐'; }
 })();
-window.__K = { CMD, nurbsEdge, arcNurbs, THREE, faceList, occAffine, get rev() { return sceneRev; }, VCACHE, S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
+window.__K = { rayAt, CMD, nurbsEdge, arcNurbs, THREE, faceList, occAffine, get rev() { return sceneRev; }, VCACHE, S, addObj, sync, updateUI, propsHTML, matThumb, applyMode, runCommand, handleText, views, CMD, CMDLIST, project, A2V, V, KS, get OC() { return OC; }, getObj, brepProps, brepTess, SUB, objBox, curvePts, subdEdges, faceList, gumHitTest, gum, GUM, pickObj, pickFace, occSplitRegions, nearestRegion, occSplitSolid, vdir: () => vdir(), shapeOf, extendedCutter, occVarChamfer, faceNormalNear, edgeFaces, uniqueEdges, renderer, serialize, deserialize, VIS, multiSweep, occLoft, curvePts, sweepNet, occNetSurface, SWO };
 
 </script>
 </body>
